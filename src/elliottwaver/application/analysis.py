@@ -541,8 +541,7 @@ class AnalyzeTimeframeService:
 
         if not isinstance(self.market_data_provider, TemporalMarketDataProvider):
             message = (
-                "as_of requires a market_data_provider implementing "
-                "TemporalMarketDataProvider"
+                "as_of requires a market_data_provider implementing TemporalMarketDataProvider"
             )
             raise DomainError(message)
 
@@ -598,9 +597,7 @@ class AnalyzeTimeframeService:
 
         requested_at = self.analysis_clock.now()
         analysis_id = self.analysis_id_provider.next_analysis_id()
-        candles, temporal_records, causal_swing_preparation_port = self._load_market_inputs(
-            request
-        )
+        candles, temporal_records, causal_swing_preparation_port = self._load_market_inputs(request)
 
         issues: list[AnalysisIssue] = []
         if not candles:
