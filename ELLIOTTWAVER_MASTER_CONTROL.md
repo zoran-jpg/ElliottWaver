@@ -1,24 +1,35 @@
 ELLIOTTWAVER — MASTER CONTROL
 Version: 1.0
 Erstellt: 2026-11-20
-Status: Steuerungsgrundlage; DEF-GOV-001 abgeschlossen, EP-DEF-12 offiziell abgeschlossen (Main-SHA ed8514f657bbf1c2decb54a68ee3d2a03908b8bf), EP-DEF-13 technisch akzeptiert (Git-Integration ausstehend)
+Status: Steuerungsgrundlage; DEF-GOV-001 abgeschlossen, EP-DEF-13 offiziell abgeschlossen auf Main (Baseline-SHA 890163e699a8a09d23ff001a971928831cadc1e5, Baseline-Tree c7d73e29684b703ecba988b91890efc00c9c90d8), EP-DEF-14 technisch und visuell akzeptiert
 Gültigkeit: Verbindlicher Arbeitsauftrag für GitHub Copilot im ElliottWaver-Repository.
 Hinweis: Historische Implementierungs- und Testergebnisse sind Berichte, keine aktuelle Repository-Verifikation.
 0. Schnellstart für Copilot
 Rolle: Senior Implementation Engineer. Lies diese Datei vollständig, prüfe die bestehenden Repository-Regeln (insbesondere .github/copilot-instructions.md) und befolge die strengere Sicherheitsregel bei Konflikten. Arbeite nur am ausdrücklich freigegebenen Paket.
 
-Aktuell freigegeben: EP-DEF-13 — Pivot/Swing-Zeitmodell, kausaler Adapter und Dokumentationssynchronisation.
-Vorheriges Paket: EP-DEF-12 — Temporal Market Data Integration (offiziell abgeschlossen).
+Aktuell freigegeben: EP-DEF-14 — Produktive as_of-Integration, kausale Guardrails, Desktop-Fehlerbereinigung und Abschlussvalidierung.
+Vorheriges Paket: EP-DEF-13 — Pivot/Swing-Zeitmodell, kausaler Adapter und Dokumentationssynchronisation (offiziell abgeschlossen).
 Startbedingung: Implementierungsfreigabe liegt vor; Git-Schreiboperationen bleiben separat genehmigungspflichtig.
 
 Nach jedem Paket: Prüfergebnisse in engineering/HANDOVER.md dokumentieren, Änderungen und offene Risiken offenlegen, dann STOPP. Keine Folgepakete oder Commits ohne gesonderte Freigabe.
 
-Aktualisierung 2026-11-28 (E1):
-- EP-DEF-13 ist technisch akzeptiert, aber noch nicht in den Main-Integrationspfad übernommen.
-- DEF-EP13-001 ist als behoben dokumentiert.
-- C01-C10 sind PASS; Gesamt-Gates PASS mit 553 Tests und 92.53% Coverage.
-- Die produktive as_of-Integration bleibt weiterhin als offener Produktpunkt bestehen.
-- Das RMDV-Konzept ist lokal dokumentiert; reale Marktdaten wurden im Rahmen des Konzepts noch nicht validiert.
+Aktualisierung 2026-11-29 (EP-DEF-14 Abschlussstand):
+- EP-DEF-13 ist offiziell abgeschlossen auf Main-SHA 890163e699a8a09d23ff001a971928831cadc1e5.
+- EP-DEF-14 ist technisch und visuell akzeptiert.
+- Nachgewiesener Qualitätsstand EP-DEF-14: 576 Tests, 92.22% Coverage, 6/6 Gates PASS, 6/6 Praxistests PASS.
+- Produktive as_of-Integration und Desktop-Fehlerbereinigung sind umgesetzt.
+- Candlestick-Patterns und Support/Resistance bleiben weiterhin als nicht kausal bestaetigte, geometrische Outputs gekennzeichnet.
+- RMDV bleibt ohne reale Marktdatenvalidierung.
+
+Verbindliche Entwicklungsrichtlinien (OPT-81901/OPT-81902):
+- Bei jedem Engineering Package sind zusaetzlich zu pruefen und zu hinterfragen: mathematische Korrektheit, numerische Stabilitaet, zeitliche Kausalitaet, Datenqualitaet, algorithmische Effizienz, Modularitaet/Wiederverwendbarkeit, CPU/RAM-Verbrauch, Testqualitaet inkl. Grenzfaelle, redundante Berechnungen, Schnittstellen/Erweiterbarkeit.
+- Fachliche Schwaechen in Elliott-Wellen, Fibonacci, Candlesticks, Price Action, Indikatoren, Scoring und Prognosen sind explizit zu melden.
+- Jeder Verbesserungsvorschlag ist strukturiert mit Ist-Zustand, Problem, Alternative, Nutzen, Risiko, Aufwand, Teststrategie und Prioritaet zu dokumentieren.
+- Keine eigenmaechtige Aenderung mathematischer Regeln oder fachlicher Sollwerte.
+- Keine Scope-Erweiterung; ausserhalb des aktiven EP nur als Vorschlag.
+- Keine Testabschwaechung zur Erreichung gruener Gates.
+- Local-first und bestehende Governance bleiben verbindlich.
+- Entscheidungsrechte bleiben unveraendert: Chief Software Architect (Architektur/fachliche Implementierung), Product Owner (Freigaben).
 
 Sofortige Stopps: Unklarer Repositoryzustand, drohender Verlust von Benutzeränderungen, Konflikt mit geschützten Dateien, grundlegender Architekturkonflikt, nicht reproduzierbare Qualitätsnachweise.
 1. Projektauftrag und Produktziel

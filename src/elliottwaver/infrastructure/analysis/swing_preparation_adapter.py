@@ -81,8 +81,13 @@ class PivotSwingPreparationAdapter(CandleToSwingPreparationPort):
         request: TimeframeAnalysisRequest,
         *,
         as_of: datetime,
+        prefix_available_at_lower_bound: datetime | None = None,
     ) -> tuple[Swing, ...]:
         _validate_utc_datetime(as_of=as_of)
+        if prefix_available_at_lower_bound is not None:
+            _validate_utc_datetime(as_of=prefix_available_at_lower_bound)
+            if prefix_available_at_lower_bound > as_of:
+                return ()
 
         if not records:
             return ()
@@ -99,9 +104,17 @@ class PivotSwingPreparationAdapter(CandleToSwingPreparationPort):
             request=request,
             left=self.left_confirmation_candles,
             right=self.right_confirmation_candles,
+            prefix_available_at_lower_bound=prefix_available_at_lower_bound,
         )
         normalized, swing_confirmed_at = _normalize_pivot_events(events)
-        return _build_swings_causal(normalized, swing_confirmed_at)
+        swings = _build_swings_causal(normalized, swing_confirmed_at)
+
+        # Causal output must never include swings confirmed after the requested cutoff.
+        return tuple(
+            swing
+            for swing in swings
+            if swing.confirmed_at is not None and swing.confirmed_at <= as_of
+        )
 
 
 def _confirmed_pivots(
@@ -280,12 +293,13 @@ def _confirmed_pivot_events(
     request: TimeframeAnalysisRequest,
     left: int,
     right: int,
+    prefix_available_at_lower_bound: datetime | None = None,
 ) -> tuple[_PivotSelectionEvent, ...]:
     events: list[_PivotSelectionEvent] = []
     candles = tuple(record.candle for record in records)
 
     cumulative_available_at: list[datetime] = []
-    running_max_available_at: datetime | None = None
+    running_max_available_at: datetime | None = prefix_available_at_lower_bound
     for record in records:
         available_at = record.temporal_semantics.available_at
         if available_at is None:

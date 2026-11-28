@@ -1,14 +1,70 @@
 # ElliottWaver - Engineering Handover
 
+Paket: EP-DEF-14
+Status: TECHNISCH UND VISUELL AKZEPTIERT (Dokumentation + Preflight synchronisiert)
+Datum: 2026-11-29
+Branch / HEAD: feature/ep-def-14-asof-integration / 8f25d6285eded321e5278b1d9605545b12a93220
+
+## EP-DEF-14 Dokumentations- und Preflight-Abschluss
+
+- Preflight-Basis: `890163e699a8a09d23ff001a971928831cadc1e5`
+- Preflight-Head: `8f25d6285eded321e5278b1d9605545b12a93220`
+- Kumulative Commit-Pfade (Basis..Head):
+	- `docs/project/status/CURRENT_STATUS.md`
+	- `engineering/HANDOVER.md`
+	- `src/elliottwaver/application/__init__.py`
+	- `src/elliottwaver/application/analysis.py`
+	- `src/elliottwaver/interfaces/desktop_tk.py`
+	- `tests/unit/application/test_analysis.py`
+	- `tests/unit/interfaces/test_desktop_tk.py`
+- Kumulative Commit-Historie (Basis..Head):
+	- `4e8c5f0` EP-DEF-14 productive as_of integration and causal pipeline wiring
+	- `8f25d62` EP-DEF-14 format analysis module for release gates
+- EP-DEF-13 offiziell abgeschlossen; Baseline-SHA/Tree korrigiert (`890163e699a8a09d23ff001a971928831cadc1e5` / `c7d73e29684b703ecba988b91890efc00c9c90d8`).
+- EP-DEF-14 Abnahme: 576 Tests, 92.22% Coverage, 6/6 Gates PASS, 6/6 Praxistests PASS.
+- Produktive as_of-Integration aktiv; Desktop-Fehlerbereinigung umgesetzt (ungueltiger Analyseauftrag bereinigt stale confidence/forecast/fibonacci/chart).
+- Patterns/SR bleiben explizit als nicht-kausal gekennzeichnet.
+- RMDV bleibt ohne reale Marktdatenvalidierung.
+
+### DEF-EP14 Register (001-008) und Korrekturen
+
+- DEF-EP14-001: Produktive as_of-Weitergabe in Application-/Desktop-Pfad geschlossen.
+- DEF-EP14-002: UTC-as_of Validierung und harte Ablehnung ungueltiger Werte geschlossen.
+- DEF-EP14-003: Temporal-Provider-Abruf ohne vorzeitiges maximum_candles geschlossen.
+- DEF-EP14-004: Prefix-Schnitt und kausaler Analysepfad vor Fachanalyse geschlossen.
+- DEF-EP14-005: No-silent-fallback/Legacy-Bypass im Kausalmodus geschlossen.
+- DEF-EP14-006: Sichtbarkeit von Modus/as_of/Verfugbarkeitsmetadaten im Desktop geschlossen.
+- DEF-EP14-007: Praxispfad inkl. produktiver Forecast/Fibonacci und as_of-Invarianztests geschlossen.
+- DEF-EP14-008: Finale Quality-Gate-Schliessung inkl. Ruff-Format-Gate und Abschlussvalidierung geschlossen.
+
+### Governance-Abweichungen und Korrektur
+
+- Zeitweise Gate-/Scope-Abweichung: globales Ruff-Format-Gate kollidierte mit enger Edit-Scopestrategie.
+- Korrektur: gezielte, erlaubte Scope-Edits plus erneute Vollgates; Schutzdateien und Governance-Regeln eingehalten.
+- Schutzstatus: bekannte Altpfade/Worktrees bewusst unangetastet; keine destructiven Git-Operationen.
+- Indexstatus: leer im Preflight.
+- Integritaet: 13/13 geschuetzte Hashes gegen 81813 verifiziert.
+- Untracked-Ausschluss: `engineering/testdata/ep14_df_temporal_swing_e2e_100.csv` als separate Testdatei aus Protected-Hash-/Release-Scope ausgeschlossen.
+
+### Verbindliche Entwicklungsrichtlinien (OPT-81901/OPT-81902)
+
+- Beide Optimierungsauftraege sind als verbindliche Richtlinien fuer jedes kuenftige Engineering Package zu befolgen.
+- Pflichtpruefung je Paket: mathematische Korrektheit, numerische Stabilitaet, zeitliche Kausalitaet, Datenqualitaet, algorithmische Effizienz, Modularitaet/Wiederverwendbarkeit, CPU/RAM, Testqualitaet/Grenzfaelle, redundante Berechnungen, Schnittstellen/Erweiterbarkeit.
+- Verbesserungsvorschlaege sind strukturiert zu dokumentieren (Ist-Zustand, Problem, Alternative, Nutzen, Risiko, Aufwand, Teststrategie, Prioritaet).
+- Keine eigenmaechtigen fachlichen Sollwert-/Regelaenderungen; keine Scope-Erweiterung; keine Testabschwaechung.
+
+---
+
 Paket: EP-DEF-13
-Status: TECHNISCH AKZEPTIERT (Git-Integration ausstehend)
+Status: VERIFIZIERT (Post-Merge abgeschlossen)
 Datum: 2026-11-28
-Branch / HEAD: main / ed8514f657bbf1c2decb54a68ee3d2a03908b8bf
+Branch / HEAD: main / 890163e699a8a09d23ff001a971928831cadc1e5
 
 ## EP-DEF-13 E1 Dokumentationsabschluss
 
 - EP-DEF-12 ist offiziell abgeschlossen auf Main-SHA `ed8514f657bbf1c2decb54a68ee3d2a03908b8bf`.
-- EP-DEF-13 ist technisch akzeptiert, aber noch nicht als Git-Integrationsabschluss markiert.
+- EP-DEF-13 ist post-merge abgeschlossen auf Main-SHA `890163e699a8a09d23ff001a971928831cadc1e5`.
+- Baseline-Tree-Korrektur dokumentiert auf `c7d73e29684b703ecba988b91890efc00c9c90d8`.
 - Dokumentierter Fokus: Pivot-/Swing-Zeitmodell und kausaler Swing-Preparation-Adapter.
 - Defektstatus: `DEF-EP13-001` behoben.
 - Validierungsstatus: C01-C10 PASS.

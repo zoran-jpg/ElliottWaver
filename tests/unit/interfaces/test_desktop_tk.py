@@ -4,7 +4,7 @@ import threading
 import tkinter as tk
 from contextlib import suppress
 from csv import DictReader
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -47,11 +47,13 @@ from elliottwaver.interfaces.desktop_tk import (
     DesktopAnalysisController,
     DesktopAnalysisPresentation,
     build_analysis_request,
+    build_invalid_as_of_presentation,
     format_analysis_overview,
     format_analysis_result,
     human_readable_error,
     infer_request_spec_from_csv,
     launch_analysis_desktop,
+    parse_optional_utc_as_of,
     present_csv_analysis,
     run_analysis_from_csv,
 )
@@ -146,6 +148,23 @@ def test_build_analysis_request_maps_spec_values() -> None:
     assert request.timeframe_requests[0].timeframe.value == "1h"
     assert request.start_time == spec.start_time
     assert request.end_time == spec.end_time
+    assert request.as_of is None
+    assert request.timeframe_requests[0].as_of is None
+
+
+def test_build_analysis_request_maps_explicit_as_of_to_request_path() -> None:
+    spec = CsvAnalysisRequestSpec(
+        symbol="EURUSD",
+        timeframe="1h",
+        start_time=datetime(2026, 7, 21, 0, 0, tzinfo=UTC),
+        end_time=datetime(2026, 7, 21, 2, 0, tzinfo=UTC),
+    )
+    as_of = datetime(2026, 7, 21, 1, 30, tzinfo=UTC)
+
+    request = build_analysis_request(spec, as_of=as_of)
+
+    assert request.as_of == as_of
+    assert request.timeframe_requests[0].as_of == as_of
 
 
 def test_build_analysis_request_rejects_invalid_domain_data() -> None:
@@ -210,6 +229,97 @@ def test_format_analysis_overview_renders_stage_symbol_and_issues() -> None:
     assert "Symbol:" in overview
     assert "Timeframes angefragt:" in overview
     assert "Issues:" in overview
+    assert "Analysemodus: Legacy" in overview
+
+
+def test_format_analysis_overview_includes_causal_scope_note() -> None:
+    analysis = make_analysis_response(
+        selected_wave=make_selected_wave_candidate(score_percent="90"),
+        confluence_percent="80",
+    )
+    timeframe_result = analysis.timeframe_results[0]
+    analysis_with_note = replace(
+        analysis,
+        timeframe_results=(
+            replace(
+                timeframe_result,
+                causal_output_scope_note=(
+                    "Candlestick patterns and support/resistance are currently geometric outputs "
+                    "and are not yet causality-constrained."
+                ),
+            ),
+        ),
+    )
+    forecast = ForecastEngine().generate(analysis_with_note)
+    result = AnalysisApplicationResult(analysis=analysis_with_note, forecast=forecast)
+
+    overview = format_analysis_overview(result)
+
+    assert "Kausalmodus-Hinweis" in overview
+
+
+def test_format_analysis_overview_shows_mode_and_effective_as_of_and_scope_hint() -> None:
+    as_of = datetime(2026, 7, 21, 7, 0, tzinfo=UTC)
+    analysis = make_analysis_response(
+        selected_wave=make_selected_wave_candidate(score_percent="90"),
+        confluence_percent="80",
+    )
+    timeframe_result = analysis.timeframe_results[0]
+    analysis_with_as_of = replace(
+        analysis,
+        timeframe_results=(replace(timeframe_result, effective_as_of=as_of),),
+    )
+    forecast = ForecastEngine().generate(analysis_with_as_of)
+    result = AnalysisApplicationResult(analysis=analysis_with_as_of, forecast=forecast)
+
+    overview = format_analysis_overview(result, requested_as_of=as_of)
+
+    assert "Analysemodus: Kausal" in overview
+    assert "Angefragtes as_of (UTC): 2026-07-21T07:00:00Z" in overview
+    assert "Effektives as_of (UTC): 2026-07-21T07:00:00Z" in overview
+    assert "Candlestick-Patterns und Support/Resistance-Zonen" in overview
+
+
+def test_format_analysis_overview_marks_unknown_effective_as_of_when_missing() -> None:
+    as_of = datetime(2026, 7, 21, 7, 0, tzinfo=UTC)
+    analysis = make_analysis_response(
+        selected_wave=make_selected_wave_candidate(score_percent="90"),
+        confluence_percent="80",
+    )
+    forecast = ForecastEngine().generate(analysis)
+    result = AnalysisApplicationResult(analysis=analysis, forecast=forecast)
+
+    overview = format_analysis_overview(result, requested_as_of=as_of)
+
+    assert "Effektives as_of (UTC): unbekannt - Verfugbarkeit nicht bestaetigt" in overview
+
+
+def test_parse_optional_utc_as_of_accepts_blank_z_and_plus00() -> None:
+    assert parse_optional_utc_as_of("   ") is None
+    assert parse_optional_utc_as_of("2026-07-21T10:00:00Z") == datetime(
+        2026,
+        7,
+        21,
+        10,
+        0,
+        tzinfo=UTC,
+    )
+    assert parse_optional_utc_as_of("2026-07-21T10:00:00+00:00") == datetime(
+        2026,
+        7,
+        21,
+        10,
+        0,
+        tzinfo=UTC,
+    )
+
+
+def test_parse_optional_utc_as_of_rejects_naive_and_non_utc_values() -> None:
+    with pytest.raises(ValueError, match="timezone-aware"):
+        parse_optional_utc_as_of("2026-07-21T10:00:00")
+
+    with pytest.raises(ValueError, match="muss UTC"):
+        parse_optional_utc_as_of("2026-07-21T10:00:00+01:00")
 
 
 def test_human_readable_error_contains_user_hint() -> None:
@@ -519,6 +629,61 @@ def test_run_analysis_from_csv_returns_result_for_valid_swings(
     assert len(result.forecast.projections) > 0
 
 
+def test_run_analysis_from_csv_forwards_as_of_into_application_request(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    as_of = datetime(2026, 7, 21, 10, 0, tzinfo=UTC)
+    captured_requests: list[AnalysisRequest] = []
+
+    class _AppStub:
+        def run_with_optional_forecast(self, request: AnalysisRequest) -> AnalysisApplicationResult:
+            captured_requests.append(request)
+            analysis = make_analysis_response(
+                selected_wave=make_selected_wave_candidate(score_percent="90"),
+                confluence_percent="80",
+            )
+            forecast = ForecastEngine().generate(analysis)
+            return AnalysisApplicationResult(analysis=analysis, forecast=forecast)
+
+    def _build_app_stub(*, csv_path: Path, market_data_provider: object) -> _AppStub:
+        _ = csv_path
+        _ = market_data_provider
+        return _AppStub()
+
+    monkeypatch.setattr(
+        "elliottwaver.interfaces.desktop_tk.build_csv_analysis_application",
+        _build_app_stub,
+    )
+
+    class _ProviderStub:
+        def __init__(self, csv_path: Path) -> None:
+            _ = csv_path
+
+        @dataclass(frozen=True, slots=True)
+        class _Spec:
+            symbol: Symbol
+            timeframe: MarketTimeframe
+            start_time: datetime
+            end_time: datetime
+
+        def infer_request_spec(self) -> _Spec:
+            return self._Spec(
+                symbol=Symbol("EURUSD"),
+                timeframe=MarketTimeframe.ONE_HOUR,
+                start_time=datetime(2026, 7, 21, 0, 0, tzinfo=UTC),
+                end_time=datetime(2026, 7, 21, 2, 0, tzinfo=UTC),
+            )
+
+    monkeypatch.setattr("elliottwaver.interfaces.desktop_tk.CsvMarketDataProvider", _ProviderStub)
+
+    _ = run_analysis_from_csv(Path("C:/tmp/demo.csv"), as_of=as_of)
+
+    assert len(captured_requests) == 1
+    request = captured_requests[0]
+    assert request.as_of == as_of
+    assert request.timeframe_requests[0].as_of == as_of
+
+
 class _Runnable(Protocol):
     def __call__(self, *args: object) -> None:
         """Run callback with positional arguments."""
@@ -553,6 +718,7 @@ class _FakeThread(threading.Thread):
 @dataclass(slots=True)
 class _FakeView:
     prompted_path: Path | None = None
+    as_of_input: str = ""
     selected_path: Path | None = None
     status_history: list[str] = field(default_factory=list)
     start_enabled_history: list[bool] = field(default_factory=list)
@@ -572,6 +738,9 @@ class _FakeView:
 
     def set_status(self, value: str) -> None:
         self.status_history.append(value)
+
+    def get_as_of_input(self) -> str:
+        return self.as_of_input
 
     def set_start_enabled(self, enabled: bool) -> None:
         self.start_enabled_history.append(enabled)
@@ -611,7 +780,7 @@ def test_desktop_app_select_file_updates_path_and_status() -> None:
     view = _FakeView(prompted_path=Path("C:/data/candles.csv"))
     controller = DesktopAnalysisController(
         view=view,
-        run_analysis_presentation=lambda _path: DesktopAnalysisPresentation(
+        run_analysis_presentation=lambda _path, _as_of: DesktopAnalysisPresentation(
             status="Analyse abgeschlossen",
             confidence="88%",
             result_text="result",
@@ -647,14 +816,194 @@ def test_desktop_app_start_without_selected_file_shows_hint() -> None:
     assert view.status_history[-1] == "Bitte zuerst eine CSV-Datei auswahlen."
 
 
+def test_desktop_app_forwards_explicit_as_of_from_view_to_analyzer() -> None:
+    _FakeThread.instances.clear()
+    captured_as_of: list[datetime | None] = []
+    view = _FakeView(
+        prompted_path=Path("C:/data/candles.csv"),
+        as_of_input="2026-07-21T10:00:00Z",
+    )
+
+    def analyzer(_path: Path, as_of: datetime | None) -> DesktopAnalysisPresentation:
+        captured_as_of.append(as_of)
+        return DesktopAnalysisPresentation(
+            status="Analyse abgeschlossen",
+            confidence="88%",
+            result_text="ok",
+            forecast_text="ok",
+            projection_text="ok",
+            error_text=None,
+        )
+
+    controller = DesktopAnalysisController(
+        view=view,
+        run_analysis_presentation=analyzer,
+        thread_factory=_FakeThread,
+    )
+
+    controller.on_select_file()
+    controller.on_start_analysis()
+    _FakeThread.instances[0].run_target()
+    view.run_all_scheduled()
+
+    assert captured_as_of == [datetime(2026, 7, 21, 10, 0, tzinfo=UTC)]
+
+
+def test_desktop_app_rejects_invalid_non_utc_as_of_without_starting_worker() -> None:
+    _FakeThread.instances.clear()
+    view = _FakeView(
+        prompted_path=Path("C:/data/candles.csv"),
+        as_of_input="2026-07-21T10:00:00+01:00",
+    )
+    controller = DesktopAnalysisController(
+        view=view,
+        run_analysis_presentation=lambda _path, _as_of: DesktopAnalysisPresentation(
+            status="Analyse abgeschlossen",
+            confidence="88%",
+            result_text="ok",
+            forecast_text="ok",
+            projection_text="ok",
+            error_text=None,
+        ),
+        thread_factory=_FakeThread,
+    )
+
+    controller.on_select_file()
+    controller.on_start_analysis()
+
+    assert _FakeThread.instances == []
+    assert view.errors != []
+    assert "muss UTC" in view.errors[-1]
+    assert len(view.presentations) == 1
+    assert view.presentations[-1].status == "Analyseauftrag ungueltig"
+    assert view.presentations[-1].confidence == "-"
+    assert "Analysemodus: Kausal (ungueltiges as_of)" in view.presentations[-1].result_text
+    assert "Effektives as_of (UTC): unbekannt - Verfugbarkeit nicht bestaetigt" in (
+        view.presentations[-1].result_text
+    )
+    assert (
+        "Verfugbarkeitsmetadaten: fehlen oder nicht pruefbar" in view.presentations[-1].result_text
+    )
+    assert view.clear_chart_calls == 1
+
+
+def test_build_invalid_as_of_presentation_marks_mode_asof_and_missing_availability() -> None:
+    presentation = build_invalid_as_of_presentation("2026-07-21T10:00:00+01:00")
+
+    assert presentation.status == "Analyseauftrag ungueltig"
+    assert presentation.confidence == "-"
+    assert "Analysemodus: Kausal (ungueltiges as_of)" in presentation.result_text
+    assert "Angefragtes as_of (Rohwert): 2026-07-21T10:00:00+01:00" in presentation.result_text
+    assert "Effektives as_of (UTC): unbekannt - Verfugbarkeit nicht bestaetigt" in (
+        presentation.result_text
+    )
+    assert "Verfugbarkeitsmetadaten: fehlen oder nicht pruefbar" in presentation.result_text
+    assert presentation.forecast_text == "Forecast nicht verfugbar - ungueltiges as_of."
+    assert presentation.projection_text == "Keine Fibonacci-Projektionen verfugbar."
+    assert presentation.chart_data is None
+
+
+def test_desktop_invalid_as_of_after_complete_run_clears_stale_outputs() -> None:
+    _FakeThread.instances.clear()
+    view = _FakeView(
+        prompted_path=Path("C:/data/candles.csv"),
+        as_of_input="2026-07-21T10:00:00Z",
+    )
+    chart_data = ChartDataContract(
+        symbol="EURUSD",
+        generated_at=datetime(2026, 7, 21, 8, 0, tzinfo=UTC),
+        timeframe_data=(
+            TimeframeChartData(
+                timeframe="1h",
+                candles=(
+                    ChartCandle(
+                        opened_at=datetime(2026, 7, 21, 7, 0, tzinfo=UTC),
+                        open_price=Decimal("100"),
+                        high_price=Decimal("102"),
+                        low_price=Decimal("99"),
+                        close_price=Decimal("101"),
+                    ),
+                ),
+                swings=(),
+                pivots=(),
+            ),
+        ),
+        forecast_scenarios=(
+            ChartForecastScenario(
+                scenario_type="primary",
+                expected_next_wave="5",
+                confidence=Decimal("82"),
+                reasoning=("reason",),
+                projection_targets=(
+                    ChartProjectionTarget(
+                        priority=1,
+                        target_price=Decimal("110"),
+                        confidence=Decimal("82"),
+                        wave_degree="primary",
+                        description=None,
+                    ),
+                ),
+            ),
+        ),
+        fibonacci_projections=(
+            ChartFibonacciProjection(
+                level_ratio=Decimal("1.618"),
+                price=Decimal("110"),
+                direction="up",
+                reference_range=Decimal("10"),
+            ),
+        ),
+    )
+
+    controller = DesktopAnalysisController(
+        view=view,
+        run_analysis_presentation=lambda _path, _as_of: DesktopAnalysisPresentation(
+            status="Analyse abgeschlossen",
+            confidence="88%",
+            result_text="result",
+            forecast_text="forecast",
+            projection_text="proj",
+            error_text=None,
+            chart_data=chart_data,
+        ),
+        thread_factory=_FakeThread,
+    )
+
+    controller.on_select_file()
+    controller.on_start_analysis()
+    _FakeThread.instances[0].run_target()
+    view.run_all_scheduled()
+
+    assert view.presentations[-1].status == "Analyse abgeschlossen"
+    assert view.chart_payloads == [chart_data]
+    assert view.clear_chart_calls == 0
+
+    view.as_of_input = "2026-07-21T10:00:00+01:00"
+    controller.on_start_analysis()
+
+    assert len(_FakeThread.instances) == 1
+    assert view.status_history[-1] == "Ungueltiger as_of-Wert."
+    assert "muss UTC" in view.errors[-1]
+    assert view.presentations[-1].status == "Analyseauftrag ungueltig"
+    assert view.presentations[-1].confidence == "-"
+    assert view.presentations[-1].forecast_text == "Forecast nicht verfugbar - ungueltiges as_of."
+    assert view.presentations[-1].projection_text == "Keine Fibonacci-Projektionen verfugbar."
+    assert "Angefragtes as_of (Rohwert): 2026-07-21T10:00:00+01:00" in (
+        view.presentations[-1].result_text
+    )
+    assert view.clear_chart_calls == 1
+
+
 def test_desktop_controller_analysis_worker_maps_domain_error_to_presentation() -> None:
     view = _FakeView(prompted_path=Path("C:/data/candles.csv"))
     controller = DesktopAnalysisController(
         view=view,
-        run_analysis_presentation=lambda _path: (_ for _ in ()).throw(DomainError("invalid csv")),
+        run_analysis_presentation=lambda _path, _as_of: (_ for _ in ()).throw(
+            DomainError("invalid csv")
+        ),
     )
 
-    controller._analysis_worker(1, Path("C:/data/candles.csv"))
+    controller._analysis_worker(1, Path("C:/data/candles.csv"), None)
     controller._poll_queue(1)
 
     assert view.presentations[-1].status == "Analyse fehlgeschlagen"
@@ -668,7 +1017,7 @@ def test_desktop_controller_analysis_worker_requires_configured_analyzer() -> No
     controller.run_analysis_presentation = None
 
     with pytest.raises(RuntimeError, match="not configured"):
-        controller._analysis_worker(1, Path("C:/data/candles.csv"))
+        controller._analysis_worker(1, Path("C:/data/candles.csv"), None)
 
 
 def test_desktop_controller_poll_empty_queue_reschedules_while_running() -> None:
@@ -693,10 +1042,10 @@ def test_desktop_controller_poll_ignores_stale_run_result_and_reschedules() -> N
     )
     controller = DesktopAnalysisController(
         view=view,
-        run_analysis_presentation=lambda _path: presentation,
+        run_analysis_presentation=lambda _path, _as_of: presentation,
     )
     controller._analysis_running = True
-    controller._analysis_worker(99, Path("C:/data/candles.csv"))
+    controller._analysis_worker(99, Path("C:/data/candles.csv"), None)
 
     controller._poll_queue(1)
 
@@ -720,7 +1069,7 @@ def test_desktop_app_run_analysis_success_updates_ui_fields() -> None:
 
     controller = DesktopAnalysisController(
         view=view,
-        run_analysis_presentation=lambda _path: DesktopAnalysisPresentation(
+        run_analysis_presentation=lambda _path, _as_of: DesktopAnalysisPresentation(
             status="Analyse abgeschlossen",
             confidence="88%",
             result_text="result",
@@ -797,7 +1146,7 @@ def test_desktop_app_run_analysis_success_renders_chart_when_available() -> None
 
     controller = DesktopAnalysisController(
         view=view,
-        run_analysis_presentation=lambda _path: DesktopAnalysisPresentation(
+        run_analysis_presentation=lambda _path, _as_of: DesktopAnalysisPresentation(
             status="Analyse abgeschlossen",
             confidence="88%",
             result_text="result",
@@ -824,7 +1173,7 @@ def test_desktop_app_run_analysis_error_shows_message() -> None:
 
     controller = DesktopAnalysisController(
         view=view,
-        run_analysis_presentation=lambda _path: DesktopAnalysisPresentation(
+        run_analysis_presentation=lambda _path, _as_of: DesktopAnalysisPresentation(
             status="Analyse fehlgeschlagen",
             confidence="-",
             result_text="",
@@ -853,7 +1202,7 @@ def test_desktop_app_prevents_parallel_or_double_run() -> None:
 
     controller = DesktopAnalysisController(
         view=view,
-        run_analysis_presentation=lambda _path: DesktopAnalysisPresentation(
+        run_analysis_presentation=lambda _path, _as_of: DesktopAnalysisPresentation(
             status="Analyse abgeschlossen",
             confidence="90%",
             result_text="ok",
@@ -886,7 +1235,7 @@ def test_desktop_app_ui_updates_happen_only_after_main_thread_poll() -> None:
 
     controller = DesktopAnalysisController(
         view=view,
-        run_analysis_presentation=lambda _path: presentation,
+        run_analysis_presentation=lambda _path, _as_of: presentation,
         thread_factory=_FakeThread,
     )
 
@@ -905,7 +1254,7 @@ def test_desktop_app_close_while_worker_running_suppresses_ui_updates() -> None:
 
     controller = DesktopAnalysisController(
         view=view,
-        run_analysis_presentation=lambda _path: DesktopAnalysisPresentation(
+        run_analysis_presentation=lambda _path, _as_of: DesktopAnalysisPresentation(
             status="Analyse abgeschlossen",
             confidence="95%",
             result_text="late",
@@ -971,11 +1320,15 @@ def test_desktop_controller_productive_csv_partial_analysis_stays_visible() -> N
 def test_present_csv_analysis_treats_domain_error_with_forecast_text_as_failure(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    def _raise_incomplete_error(_path: Path, as_of: datetime | None = None) -> object:
+        _ = as_of
+        return (_ for _ in ()).throw(
+            DomainError("analysis must be completed before forecast generation")
+        )
+
     monkeypatch.setattr(
         "elliottwaver.interfaces.desktop_tk.run_analysis_from_csv",
-        lambda _path: (_ for _ in ()).throw(
-            DomainError("analysis must be completed before forecast generation")
-        ),
+        _raise_incomplete_error,
     )
 
     presentation = present_csv_analysis(Path("C:/tmp/demo.csv"))
@@ -1054,7 +1407,7 @@ def test_desktop_app_switching_complete_to_partial_clears_stale_forecast_only() 
 
     controller = DesktopAnalysisController(
         view=view,
-        run_analysis_presentation=lambda _path: queued.pop(0),
+        run_analysis_presentation=lambda _path, _as_of: queued.pop(0),
         thread_factory=_FakeThread,
     )
 
@@ -1154,7 +1507,7 @@ def test_desktop_app_switching_complete_partial_complete_has_no_stale_values() -
 
     controller = DesktopAnalysisController(
         view=view,
-        run_analysis_presentation=lambda _path: queued.pop(0),
+        run_analysis_presentation=lambda _path, _as_of: queued.pop(0),
         thread_factory=_FakeThread,
     )
 

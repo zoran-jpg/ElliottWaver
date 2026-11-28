@@ -8,16 +8,32 @@ Historical measurements and superseded states belong to `METRICS.md` and `engine
 ## Verified repository snapshot
 
 - Repository path: `C:\Users\User\Desktop\ElliottWaver`
-- Baseline branch/commit: `origin/main` at `ed8514f657bbf1c2decb54a68ee3d2a03908b8bf`
-- Baseline tree: `648ce8ed3447e12e69b09a64e7ebbe4dad677db0`
+- Baseline branch/commit: `origin/main` at `890163e699a8a09d23ff001a971928831cadc1e5`
+- Baseline tree: `c7d73e29684b703ecba988b91890efc00c9c90d8`
 - EP-DEF-11: officially completed (Pull Request #4 integrated)
 - DEF-GOV-001: completed (technical closure and post-merge verification)
 - EP-DEF-12: officially completed on main (`ed8514f657bbf1c2decb54a68ee3d2a03908b8bf`)
-- EP-DEF-13: technically accepted (Git integration pending)
+- EP-DEF-13: officially completed on main (`890163e699a8a09d23ff001a971928831cadc1e5`)
 - Python environment: `.venv` (Python 3.12.10)
 - Working tree: dirty (pre-existing and in-progress package changes)
 
 ## Latest verified quality snapshot
+
+### 2026-11-29 (EP-DEF-14 documentation and preflight closure)
+
+- Preflight baseline: `890163e699a8a09d23ff001a971928831cadc1e5`
+- Preflight head: `8f25d6285eded321e5278b1d9605545b12a93220`
+- EP-DEF-13: officially closed on main; baseline SHA/tree corrected and aligned (`890163e699a8a09d23ff001a971928831cadc1e5` / `c7d73e29684b703ecba988b91890efc00c9c90d8`).
+- EP-DEF-14: technically and visually accepted.
+- EP-DEF-14 quality evidence: 576 tests passed, 92.22% coverage, 6/6 gates PASS, 6/6 practical tests PASS.
+- Productive as_of integration: active in production path; desktop invalid-as_of cleanup verified (stale confidence/forecast/fibonacci/chart output cleared).
+- Patterns/SR scope boundary retained: still geometric and not causality-constrained.
+- RMDV status retained: no real market-data validation evidence claimed.
+- DEF-EP14 closure set documented: DEF-EP14-001 to DEF-EP14-008 fixed, including governance deviations and correction notes.
+- Governance correction note: temporary format-gate/scope conflict resolved without protected-file violations.
+- Preflight integrity checks: git index empty, `git diff --check` PASS, 13/13 protected-file hashes matched baseline 81813.
+- Working-tree protection retained: known legacy worktrees and legacy paths remain untouched.
+- Untracked synthetic practice file `engineering/testdata/ep14_df_temporal_swing_e2e_100.csv` is excluded from protected-hash scope and release-protection accounting.
 
 ### 2026-11-28 (EP-DEF-12 Phase D technical acceptance)
 
@@ -51,6 +67,16 @@ Historical measurements and superseded states belong to `METRICS.md` and `engine
 - RMDV status: concept documented; no real market-data validation execution claimed yet
 - Concept status note: concept codes are visual/functional references, not binding calculation rules
 - Roadmap V3.0: unchanged
+
+### 2026-11-28 (EP-DEF-13 post-merge documentation closure)
+
+- Git integration: completed on `origin/main`
+- Merge commit: `890163e699a8a09d23ff001a971928831cadc1e5`
+- Merge tree: `c7d73e29684b703ecba988b91890efc00c9c90d8`
+- Merge parent verification: PASS (feature and prior main parents match expected lineage)
+- Protected-scope file verification: PASS (no unexpected divergence against accepted EP-13 baseline)
+- CI evidence at completion: feature 4/4 and main 4/4 successful
+- Product-open scope retained: productive as_of integration
 
 ### 2026-11-28 (EP-DEF-11 accepted post-merge baseline)
 
@@ -90,5 +116,5 @@ Historical measurements and superseded states belong to `METRICS.md` and `engine
 
 ## Next action
 
-- Execute EP-DEF-12 implementation within the approved file allowlist.
+- Execute only approved follow-up documentation and governance synchronization tasks.
 - Keep Roadmap V3.0 strategic goals, timelines, and time budgets unchanged.

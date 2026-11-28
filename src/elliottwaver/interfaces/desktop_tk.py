@@ -6,6 +6,7 @@ import queue
 import threading
 import tkinter as tk
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 from typing import TYPE_CHECKING, Protocol
@@ -27,7 +28,6 @@ from elliottwaver.interfaces.chart_tk import CandlestickChartView
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from datetime import datetime
 
 
 class DesktopAnalysisView(Protocol):
@@ -41,6 +41,9 @@ class DesktopAnalysisView(Protocol):
 
     def set_status(self, value: str) -> None:
         """Display status information."""
+
+    def get_as_of_input(self) -> str:
+        """Return the optional explicit UTC as_of value from the UI."""
 
     def set_start_enabled(self, enabled: bool) -> None:
         """Enable or disable the analysis start action."""
@@ -106,7 +109,13 @@ class DesktopAnalysisController:
     """Orchestrates desktop analysis without touching Tk widgets from workers."""
 
     view: DesktopAnalysisView
-    run_analysis_presentation: Callable[[Path], DesktopAnalysisPresentation] | None = None
+    run_analysis_presentation: (
+        Callable[
+            [Path, datetime | None],
+            DesktopAnalysisPresentation,
+        ]
+        | None
+    ) = None
     thread_factory: Callable[..., threading.Thread] = threading.Thread
     poll_interval_ms: int = _POLL_INTERVAL_MS
     _selected_path: Path | None = field(init=False, default=None)
@@ -141,6 +150,15 @@ class DesktopAnalysisController:
             self.view.set_status("Analyse laeuft bereits.")
             return
 
+        raw_as_of_input = self.view.get_as_of_input()
+        try:
+            explicit_as_of = parse_optional_utc_as_of(raw_as_of_input)
+        except ValueError as error:
+            self._apply_presentation(build_invalid_as_of_presentation(raw_as_of_input))
+            self.view.set_status("Ungueltiger as_of-Wert.")
+            self.view.show_error(str(error))
+            return
+
         self._analysis_running = True
         self._run_id += 1
         active_run_id = self._run_id
@@ -151,7 +169,7 @@ class DesktopAnalysisController:
         selected_path = self._selected_path
         self._worker_thread = self.thread_factory(
             target=self._analysis_worker,
-            args=(active_run_id, selected_path),
+            args=(active_run_id, selected_path, explicit_as_of),
             name=f"analysis-worker-{active_run_id}",
             daemon=True,
         )
@@ -163,14 +181,14 @@ class DesktopAnalysisController:
         self._analysis_running = False
         self.view.close()
 
-    def _analysis_worker(self, run_id: int, csv_path: Path) -> None:
+    def _analysis_worker(self, run_id: int, csv_path: Path, as_of: datetime | None) -> None:
         analyzer = self.run_analysis_presentation
         if analyzer is None:
             message = "run_analysis_presentation is not configured"
             raise RuntimeError(message)
 
         try:
-            presentation = analyzer(csv_path)
+            presentation = analyzer(csv_path, as_of)
         except (DomainError, OSError, ValueError) as error:
             presentation = DesktopAnalysisPresentation(
                 status="Analyse fehlgeschlagen",
@@ -240,6 +258,7 @@ class AnalysisDesktopTkApp:
 
         self._status_var = tk.StringVar(value="Bereit")
         self._path_var = tk.StringVar(value="Keine Datei ausgewahlt")
+        self._as_of_var = tk.StringVar(value="")
         self._confidence_var = tk.StringVar(value="-")
         self._controller = DesktopAnalysisController(view=self)
         self._root.protocol("WM_DELETE_WINDOW", self._controller.on_close)
@@ -253,7 +272,7 @@ class AnalysisDesktopTkApp:
         self._root.columnconfigure(0, weight=1)
         self._root.rowconfigure(0, weight=1)
         frame.columnconfigure(1, weight=1)
-        frame.rowconfigure(4, weight=1)
+        frame.rowconfigure(5, weight=1)
 
         ttk.Label(frame, text="CSV-Datei:").grid(row=0, column=0, sticky="w")
         ttk.Entry(frame, textvariable=self._path_var, state="readonly").grid(
@@ -268,31 +287,41 @@ class AnalysisDesktopTkApp:
             sticky="ew",
         )
 
+        ttk.Label(frame, text="as_of (UTC, optional):").grid(row=1, column=0, sticky="w")
+        ttk.Entry(frame, textvariable=self._as_of_var).grid(
+            row=1,
+            column=1,
+            columnspan=2,
+            sticky="ew",
+            padx=(8, 0),
+            pady=(8, 0),
+        )
+
         self._analyze_button = ttk.Button(
             frame,
             text="Analyse starten",
             command=self._controller.on_start_analysis,
         )
         self._analyze_button.grid(
-            row=1,
+            row=2,
             column=0,
             columnspan=3,
             sticky="ew",
             pady=(10, 10),
         )
 
-        ttk.Label(frame, text="Status:").grid(row=2, column=0, sticky="w")
+        ttk.Label(frame, text="Status:").grid(row=3, column=0, sticky="w")
         ttk.Label(frame, textvariable=self._status_var).grid(
-            row=2,
+            row=3,
             column=1,
             columnspan=2,
             sticky="w",
             padx=(8, 0),
         )
 
-        ttk.Label(frame, text="Confidence:").grid(row=3, column=0, sticky="w", pady=(8, 0))
+        ttk.Label(frame, text="Confidence:").grid(row=4, column=0, sticky="w", pady=(8, 0))
         ttk.Label(frame, textvariable=self._confidence_var).grid(
-            row=3,
+            row=4,
             column=1,
             columnspan=2,
             sticky="w",
@@ -301,7 +330,7 @@ class AnalysisDesktopTkApp:
         )
 
         self._content_pane = ttk.Panedwindow(frame, orient=tk.VERTICAL)
-        self._content_pane.grid(row=4, column=0, columnspan=3, sticky="nsew", pady=(10, 0))
+        self._content_pane.grid(row=5, column=0, columnspan=3, sticky="nsew", pady=(10, 0))
 
         analysis_panel = ttk.Frame(self._content_pane)
         analysis_panel.columnconfigure(0, weight=1)
@@ -357,6 +386,9 @@ class AnalysisDesktopTkApp:
     def set_status(self, value: str) -> None:
         self._status_var.set(value)
 
+    def get_as_of_input(self) -> str:
+        return self._as_of_var.get().strip()
+
     def set_start_enabled(self, enabled: bool) -> None:
         if enabled:
             self._analyze_button.state(["!disabled"])
@@ -409,7 +441,10 @@ def infer_request_spec_from_csv(csv_path: Path) -> CsvAnalysisRequestSpec:
     )
 
 
-def run_analysis_from_csv(csv_path: Path) -> AnalysisApplicationResult:
+def run_analysis_from_csv(
+    csv_path: Path,
+    as_of: datetime | None = None,
+) -> AnalysisApplicationResult:
     """Run analysis and forecast for one CSV file using AnalysisApplication only."""
 
     provider = CsvMarketDataProvider(csv_path=csv_path)
@@ -421,15 +456,18 @@ def run_analysis_from_csv(csv_path: Path) -> AnalysisApplicationResult:
         end_time=inferred.end_time,
     )
     app = build_csv_analysis_application(csv_path=csv_path, market_data_provider=provider)
-    request = build_analysis_request(spec)
+    request = build_analysis_request(spec, as_of=as_of)
     return app.run_with_optional_forecast(request)
 
 
-def present_csv_analysis(csv_path: Path) -> DesktopAnalysisPresentation:
+def present_csv_analysis(
+    csv_path: Path,
+    as_of: datetime | None = None,
+) -> DesktopAnalysisPresentation:
     """Run the CSV analysis flow and return a UI-ready presentation model."""
 
     try:
-        result = run_analysis_from_csv(csv_path)
+        result = run_analysis_from_csv(csv_path, as_of=as_of)
     except (DomainError, OSError, ValueError) as error:
         message = human_readable_error(error)
         return DesktopAnalysisPresentation(
@@ -441,7 +479,7 @@ def present_csv_analysis(csv_path: Path) -> DesktopAnalysisPresentation:
             error_text=message,
         )
 
-    result_text = format_analysis_overview(result)
+    result_text = format_analysis_overview(result, requested_as_of=as_of)
     confidence_text, forecast_text, projection_text = format_analysis_result(result)
     try:
         chart_data = build_chart_data_contract(result)
@@ -466,7 +504,35 @@ def present_csv_analysis(csv_path: Path) -> DesktopAnalysisPresentation:
     )
 
 
-def build_analysis_request(spec: CsvAnalysisRequestSpec) -> AnalysisRequest:
+def build_invalid_as_of_presentation(raw_as_of_input: str) -> DesktopAnalysisPresentation:
+    """Build a deterministic UI reset payload for invalid as_of input."""
+
+    normalized = raw_as_of_input.strip() or "(leer)"
+    result_text = "\n".join(
+        (
+            "Analysemodus: Kausal (ungueltiges as_of)",
+            f"Angefragtes as_of (Rohwert): {normalized}",
+            "Effektives as_of (UTC): unbekannt - Verfugbarkeit nicht bestaetigt",
+            "Verfugbarkeitsmetadaten: fehlen oder nicht pruefbar (ungueltiges as_of).",
+        )
+    )
+
+    return DesktopAnalysisPresentation(
+        status="Analyseauftrag ungueltig",
+        confidence="-",
+        result_text=result_text,
+        forecast_text="Forecast nicht verfugbar - ungueltiges as_of.",
+        projection_text="Keine Fibonacci-Projektionen verfugbar.",
+        error_text=None,
+        chart_data=None,
+    )
+
+
+def build_analysis_request(
+    spec: CsvAnalysisRequestSpec,
+    *,
+    as_of: datetime | None = None,
+) -> AnalysisRequest:
     """Build an AnalysisRequest from inferred CSV metadata."""
 
     symbol = Symbol(spec.symbol)
@@ -476,12 +542,14 @@ def build_analysis_request(spec: CsvAnalysisRequestSpec) -> AnalysisRequest:
         timeframe=timeframe,
         start_time=spec.start_time,
         end_time=spec.end_time,
+        as_of=as_of,
     )
     return AnalysisRequest(
         symbol=symbol,
         timeframe_requests=(timeframe_request,),
         start_time=spec.start_time,
         end_time=spec.end_time,
+        as_of=as_of,
     )
 
 
@@ -522,7 +590,11 @@ def format_analysis_result(result: AnalysisApplicationResult) -> tuple[str, str,
     return confidence_text, forecast_text, projection_text
 
 
-def format_analysis_overview(result: AnalysisApplicationResult) -> str:
+def format_analysis_overview(
+    result: AnalysisApplicationResult,
+    *,
+    requested_as_of: datetime | None = None,
+) -> str:
     """Build a compact analysis summary for the desktop result area."""
 
     analysis = result.analysis
@@ -539,13 +611,97 @@ def format_analysis_overview(result: AnalysisApplicationResult) -> str:
         ),
     ]
 
+    if requested_as_of is None:
+        lines.append("Analysemodus: Legacy (ohne as_of)")
+    else:
+        lines.append("Analysemodus: Kausal (explizites as_of)")
+        lines.append(f"Angefragtes as_of (UTC): {_format_utc_datetime(requested_as_of)}")
+    lines.extend(_effective_as_of_lines(result, requested_as_of=requested_as_of))
+
+    if requested_as_of is not None:
+        lines.append(
+            "Kausalmodus-Hinweis: Candlestick-Patterns und Support/Resistance-Zonen "
+            "sind derzeit nicht kausal bestaetigt."
+        )
+
     if analysis.issues:
         lines.append("Issues:")
         lines.extend(f"- {issue.issue_code}: {issue.message}" for issue in analysis.issues)
     else:
         lines.append("Issues: keine")
 
+    for timeframe_result in analysis.timeframe_results:
+        if timeframe_result.causal_output_scope_note is None:
+            continue
+        lines.append(
+            "Kausalmodus-Hinweis "
+            f"({timeframe_result.timeframe.value}): {timeframe_result.causal_output_scope_note}"
+        )
+
     return "\n".join(lines)
+
+
+def parse_optional_utc_as_of(raw_value: str) -> datetime | None:
+    """Parse optional explicit as_of input and require UTC timezone awareness."""
+
+    normalized = raw_value.strip()
+    if not normalized:
+        return None
+
+    if normalized.endswith(("Z", "z")):
+        normalized = f"{normalized[:-1]}+00:00"
+
+    try:
+        parsed = datetime.fromisoformat(normalized)
+    except ValueError as error:
+        message = "as_of muss ISO-8601 UTC sein (z. B. 2026-07-21T10:00:00Z)."
+        raise ValueError(message) from error
+
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        message = "as_of muss timezone-aware sein und UTC verwenden."
+        raise ValueError(message)
+
+    if parsed.utcoffset() != UTC.utcoffset(None):
+        message = "as_of muss UTC sein (+00:00 oder Z)."
+        raise ValueError(message)
+
+    return parsed.astimezone(UTC)
+
+
+def _format_utc_datetime(value: datetime) -> str:
+    return value.astimezone(UTC).isoformat().replace("+00:00", "Z")
+
+
+def _effective_as_of_lines(
+    result: AnalysisApplicationResult,
+    *,
+    requested_as_of: datetime | None,
+) -> list[str]:
+    analysis = result.analysis
+    effective_values = tuple(
+        timeframe_result.effective_as_of for timeframe_result in analysis.timeframe_results
+    )
+    known_effective_values = tuple(value for value in effective_values if value is not None)
+    if not known_effective_values:
+        if requested_as_of is None:
+            return []
+        return ["Effektives as_of (UTC): unbekannt - Verfugbarkeit nicht bestaetigt"]
+
+    distinct_effective_values = tuple(dict.fromkeys(known_effective_values))
+    if len(distinct_effective_values) == 1:
+        return [f"Effektives as_of (UTC): {_format_utc_datetime(distinct_effective_values[0])}"]
+
+    lines = ["Effektives as_of je Timeframe (UTC):"]
+    for timeframe_result in analysis.timeframe_results:
+        if timeframe_result.effective_as_of is None:
+            lines.append(f"- {timeframe_result.timeframe.value}: unbekannt")
+            continue
+        lines.append(
+            "- "
+            f"{timeframe_result.timeframe.value}: "
+            f"{_format_utc_datetime(timeframe_result.effective_as_of)}"
+        )
+    return lines
 
 
 def human_readable_error(error: Exception) -> str:
