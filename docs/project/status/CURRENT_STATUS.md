@@ -19,6 +19,22 @@ Historical measurements and superseded states belong to `METRICS.md` and `engine
 
 ## Latest verified quality snapshot
 
+### 2026-11-29 (EP-DEF-14 documentation and preflight closure)
+
+- Preflight baseline: `890163e699a8a09d23ff001a971928831cadc1e5`
+- Preflight head: `8f25d6285eded321e5278b1d9605545b12a93220`
+- EP-DEF-13: officially closed on main; baseline SHA/tree corrected and aligned (`890163e699a8a09d23ff001a971928831cadc1e5` / `c7d73e29684b703ecba988b91890efc00c9c90d8`).
+- EP-DEF-14: technically and visually accepted.
+- EP-DEF-14 quality evidence: 576 tests passed, 92.22% coverage, 6/6 gates PASS, 6/6 practical tests PASS.
+- Productive as_of integration: active in production path; desktop invalid-as_of cleanup verified (stale confidence/forecast/fibonacci/chart output cleared).
+- Patterns/SR scope boundary retained: still geometric and not causality-constrained.
+- RMDV status retained: no real market-data validation evidence claimed.
+- DEF-EP14 closure set documented: DEF-EP14-001 to DEF-EP14-008 fixed, including governance deviations and correction notes.
+- Governance correction note: temporary format-gate/scope conflict resolved without protected-file violations.
+- Preflight integrity checks: git index empty, `git diff --check` PASS, 13/13 protected-file hashes matched baseline 81813.
+- Working-tree protection retained: known legacy worktrees and legacy paths remain untouched.
+- Untracked synthetic practice file `engineering/testdata/ep14_df_temporal_swing_e2e_100.csv` is excluded from protected-hash scope and release-protection accounting.
+
 ### 2026-11-28 (EP-DEF-12 Phase D technical acceptance)
 
 - Technical acceptance: granted
@@ -100,5 +116,5 @@ Historical measurements and superseded states belong to `METRICS.md` and `engine
 
 ## Next action
 
-- Execute EP-DEF-14 implementation within the approved file allowlist.
+- Execute only approved follow-up documentation and governance synchronization tasks.
 - Keep Roadmap V3.0 strategic goals, timelines, and time budgets unchanged.

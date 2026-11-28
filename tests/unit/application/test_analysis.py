@@ -399,7 +399,12 @@ class RecordingCausalSwingPreparationPort(RecordingSwingPreparationPort):
     def __init__(self, swings: tuple[Swing, ...]) -> None:
         super().__init__(swings)
         self.causal_calls: list[
-            tuple[tuple[TemporalCandleRecord, ...], TimeframeAnalysisRequest, datetime]
+            tuple[
+                tuple[TemporalCandleRecord, ...],
+                TimeframeAnalysisRequest,
+                datetime,
+                datetime | None,
+            ]
         ] = []
 
     def prepare_swings_causal(
@@ -408,8 +413,9 @@ class RecordingCausalSwingPreparationPort(RecordingSwingPreparationPort):
         request: TimeframeAnalysisRequest,
         *,
         as_of: datetime,
+        prefix_available_at_lower_bound: datetime | None = None,
     ) -> tuple[Swing, ...]:
-        self.causal_calls.append((records, request, as_of))
+        self.causal_calls.append((records, request, as_of, prefix_available_at_lower_bound))
         return self.swings
 
 
@@ -961,11 +967,68 @@ def test_analyze_timeframe_service_uses_causal_pipeline_when_as_of_is_set() -> N
     assert [candle.opened_at.hour for candle in result.candles] == [2, 3]
     assert len(swing_port.causal_calls) == 1
     assert swing_port.calls == []
-    causal_records, _causal_request, causal_as_of = swing_port.causal_calls[0]
+    (
+        causal_records,
+        _causal_request,
+        causal_as_of,
+        causal_prefix_available_at_lower_bound,
+    ) = swing_port.causal_calls[0]
     assert [record.candle.opened_at.hour for record in causal_records] == [2, 3]
     assert causal_as_of == make_timeframe(5)
+    assert causal_prefix_available_at_lower_bound == make_timeframe(2)
     assert result.effective_as_of == make_timeframe(5)
     assert result.causal_output_scope_note is not None
+
+
+def test_analyze_timeframe_service_passes_no_prefix_lower_bound_without_tail_slice() -> None:
+    records = (
+        make_temporal_record(opened_hour=0, available_hour=0),
+        make_temporal_record(opened_hour=1, available_hour=1),
+        make_temporal_record(opened_hour=2, available_hour=2),
+    )
+    market_data_provider = RecordingTemporalMarketDataProvider(records)
+    swing_port = RecordingCausalSwingPreparationPort(())
+    service = AnalyzeTimeframeService(
+        market_data_provider=market_data_provider,
+        swing_preparation_port=swing_port,
+        analysis_clock=StaticClock(REQUESTED_AT),
+        analysis_id_provider=StaticIdProvider(ANALYSIS_ID),
+    )
+    request = TimeframeAnalysisRequest(
+        symbol=SYMBOL,
+        timeframe=MarketTimeframe.ONE_DAY,
+        start_time=REQUEST_START,
+        end_time=REQUEST_END,
+        maximum_candles=None,
+        as_of=make_timeframe(5),
+    )
+
+    _ = service.analyze(request)
+
+    assert len(swing_port.causal_calls) == 1
+    assert swing_port.causal_calls[0][3] is None
+
+
+def test_analyze_timeframe_service_legacy_mode_never_uses_causal_calls() -> None:
+    market_data_provider = RecordingMarketDataProvider((make_candle(),))
+    swing_port = RecordingCausalSwingPreparationPort(make_valid_swings())
+    service = AnalyzeTimeframeService(
+        market_data_provider=market_data_provider,
+        swing_preparation_port=swing_port,
+        analysis_clock=StaticClock(REQUESTED_AT),
+        analysis_id_provider=StaticIdProvider(ANALYSIS_ID),
+    )
+    request = TimeframeAnalysisRequest(
+        symbol=SYMBOL,
+        timeframe=MarketTimeframe.ONE_DAY,
+        start_time=REQUEST_START,
+        end_time=REQUEST_END,
+    )
+
+    _ = service.analyze(request)
+
+    assert len(swing_port.calls) == 1
+    assert swing_port.causal_calls == []
 
 
 def test_analyze_timeframe_service_rejects_silent_fallback_in_causal_mode() -> None:
@@ -1216,3 +1279,53 @@ def test_analyze_multi_timeframe_service_is_deterministic_and_preserves_inputs()
     assert request.timeframe_requests[0].maximum_candles is None
     assert use_case.calls[0].maximum_candles is None
     assert use_case.calls[1].maximum_candles is None
+
+
+def test_analyze_multi_timeframe_service_propagates_global_as_of_to_all_timeframes() -> None:
+    one_day_result = make_timeframe_analysis_result(
+        MarketTimeframe.ONE_DAY,
+        processed=True,
+        selected=True,
+    )
+    four_hour_result = make_timeframe_analysis_result(
+        MarketTimeframe.FOUR_HOURS,
+        processed=True,
+        selected=True,
+    )
+    use_case = TimeframeUseCaseStub(
+        {
+            MarketTimeframe.ONE_DAY: one_day_result,
+            MarketTimeframe.FOUR_HOURS: four_hour_result,
+        }
+    )
+    as_of = datetime(2026, 7, 19, 4, 0, tzinfo=UTC)
+    request = AnalysisRequest(
+        symbol=SYMBOL,
+        timeframe_requests=(
+            TimeframeAnalysisRequest(
+                symbol=SYMBOL,
+                timeframe=MarketTimeframe.ONE_DAY,
+                start_time=REQUEST_START,
+                end_time=REQUEST_END,
+            ),
+            TimeframeAnalysisRequest(
+                symbol=SYMBOL,
+                timeframe=MarketTimeframe.FOUR_HOURS,
+                start_time=REQUEST_START,
+                end_time=REQUEST_END,
+            ),
+        ),
+        start_time=REQUEST_START,
+        end_time=REQUEST_END,
+        as_of=as_of,
+    )
+    service = AnalyzeMultiTimeframeService(
+        timeframe_use_case=use_case,
+        analysis_clock=StaticClock(REQUESTED_AT),
+        analysis_id_provider=StaticIdProvider(ANALYSIS_ID),
+    )
+
+    _ = service.analyze(request)
+
+    assert len(use_case.calls) == 2
+    assert all(call.as_of == as_of for call in use_case.calls)

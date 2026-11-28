@@ -215,6 +215,20 @@ def test_prepare_swings_causal_rejects_non_utc_as_of_even_for_empty_records() ->
         )
 
 
+def test_prepare_swings_causal_rejects_non_utc_lower_bound_even_for_empty_records() -> None:
+    adapter = PivotSwingPreparationAdapter()
+
+    with pytest.raises(DomainError, match="as_of must use the UTC timezone"):
+        adapter.prepare_swings_causal(
+            (),
+            _request(),
+            as_of=datetime(2026, 7, 21, 0, 0, tzinfo=UTC),
+            prefix_available_at_lower_bound=datetime(2026, 7, 21, 0, 0, tzinfo=UTC).replace(
+                tzinfo=None
+            ),
+        )
+
+
 def test_prepare_swings_causal_rejects_duplicate_or_non_chronological_records() -> None:
     adapter = PivotSwingPreparationAdapter()
     request = _request()
@@ -780,3 +794,132 @@ def test_c11_multi_swing_replacement_keeps_unaffected_connections_exact() -> Non
     replaced_late = late_swings[1]
     assert replaced_late.id != replaced_early.id
     assert replaced_late.confirmed_at != replaced_early.confirmed_at
+
+
+def test_c12_prefix_lower_bound_from_trimmed_records_preserves_swing_confirmation_time() -> None:
+    adapter = PivotSwingPreparationAdapter(
+        left_confirmation_candles=1,
+        right_confirmation_candles=1,
+    )
+    request = _request()
+    records = _temporal_records(
+        highs=(10, 12, 11, 13, 12),
+        lows=(8, 9, 7, 10, 6),
+        available_offsets_minutes=(10, 20, 30, 40, 50),
+    )
+
+    without_lower_bound = adapter.prepare_swings_causal(
+        records[1:],
+        request,
+        as_of=datetime(2026, 7, 22, 0, 0, tzinfo=UTC),
+    )
+    with_lower_bound = adapter.prepare_swings_causal(
+        records[1:],
+        request,
+        as_of=datetime(2026, 7, 22, 0, 0, tzinfo=UTC),
+        prefix_available_at_lower_bound=records[0].candle.opened_at + timedelta(minutes=300),
+    )
+
+    assert len(without_lower_bound) == 1
+    assert len(with_lower_bound) == 1
+    assert with_lower_bound[0].start_pivot.timestamp == without_lower_bound[0].start_pivot.timestamp
+    assert with_lower_bound[0].end_pivot.timestamp == without_lower_bound[0].end_pivot.timestamp
+    assert without_lower_bound[0].confirmed_at == records[4].candle.opened_at + timedelta(
+        minutes=50
+    )
+    assert with_lower_bound[0].confirmed_at == records[0].candle.opened_at + timedelta(minutes=300)
+
+
+def test_c13_prefix_lower_bound_before_exact_after_release_boundary() -> None:
+    adapter = PivotSwingPreparationAdapter(
+        left_confirmation_candles=1,
+        right_confirmation_candles=1,
+    )
+    request = _request()
+    records = _temporal_records(
+        highs=(10, 12, 11, 13, 12),
+        lows=(8, 9, 7, 10, 6),
+        available_offsets_minutes=(10, 20, 30, 40, 50),
+    )
+    release = records[0].candle.opened_at + timedelta(minutes=300)
+
+    before = adapter.prepare_swings_causal(
+        records[1:],
+        request,
+        as_of=release - timedelta(minutes=1),
+        prefix_available_at_lower_bound=release,
+    )
+    at = adapter.prepare_swings_causal(
+        records[1:],
+        request,
+        as_of=release,
+        prefix_available_at_lower_bound=release,
+    )
+    after = adapter.prepare_swings_causal(
+        records[1:],
+        request,
+        as_of=release + timedelta(minutes=1),
+        prefix_available_at_lower_bound=release,
+    )
+
+    assert before == ()
+    assert len(at) == 1
+    assert len(after) == 1
+    assert at[0].confirmed_at == release
+    assert after[0].confirmed_at == release
+
+
+def test_c13b_all_emitted_causal_swings_are_confirmed_not_later_than_as_of() -> None:
+    adapter = PivotSwingPreparationAdapter()
+    request = _request()
+    records = _temporal_records(
+        highs=(10, 12, 11, 13, 12, 14, 13),
+        lows=(8, 9, 7, 10, 6, 11, 9),
+        available_offsets_minutes=(10, 20, 30, 40, 50, 60, 70),
+    )
+    as_of = datetime(2026, 7, 21, 7, 0, tzinfo=UTC)
+
+    swings = adapter.prepare_swings_causal(
+        records,
+        request,
+        as_of=as_of,
+    )
+
+    assert len(swings) > 0
+    for swing in swings:
+        assert swing.confirmed_at is not None
+        assert swing.confirmed_at <= as_of
+
+
+def test_c14_unknown_or_pending_record_blocks_even_with_prefix_lower_bound() -> None:
+    adapter = PivotSwingPreparationAdapter(
+        left_confirmation_candles=1,
+        right_confirmation_candles=1,
+    )
+    request = _request()
+    unknown_records = _temporal_records(
+        highs=(10, 12, 11, 13),
+        lows=(8, 9, 7, 10),
+        available_offsets_minutes=(10, None, 30, 40),
+    )
+    pending_records = _temporal_records(
+        highs=(10, 12, 11, 13),
+        lows=(8, 9, 7, 10),
+        available_offsets_minutes=(10, 10_000, 30, 40),
+    )
+
+    unknown = adapter.prepare_swings_causal(
+        unknown_records,
+        request,
+        as_of=datetime(2026, 7, 22, 0, 0, tzinfo=UTC),
+        prefix_available_at_lower_bound=datetime(2026, 7, 21, 3, 0, tzinfo=UTC),
+    )
+    pending = adapter.prepare_swings_causal(
+        pending_records,
+        request,
+        as_of=datetime(2026, 7, 21, 2, 0, tzinfo=UTC),
+        prefix_available_at_lower_bound=datetime(2026, 7, 21, 3, 0, tzinfo=UTC),
+    )
+
+    assert unknown == ()
+    assert pending == ()

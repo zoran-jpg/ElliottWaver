@@ -37,12 +37,18 @@ It is a planning document, not a source of verified quality metrics.
   - Verified constraints retained: shared record cache and binding duplicate rules.
   - Remaining boundaries: fingerprint limits and no formal thread-safety guarantee.
   - Open product follow-up remains outside this package: productive as_of integration and causal pivot/swing integration.
-- EP-DEF-13: Technically accepted (Git integration pending)
+- EP-DEF-13: Completed (official on main)
   - Scope: pivot/swing time model hardening and causal swing-preparation adapter validation.
   - Defect closure: DEF-EP13-001 fixed.
   - Validation baseline: C01-C10 PASS, 553 tests, 92.53% coverage, all defined gates PASS.
-  - Open product follow-up retained: productive as_of integration.
+  - Main completion baseline: `890163e699a8a09d23ff001a971928831cadc1e5` / tree `c7d73e29684b703ecba988b91890efc00c9c90d8`.
   - RMDV relation: concept documented, no real market-data validation run claimed.
+- EP-DEF-14: Technically and visually accepted
+  - Scope: productive as_of integration, causal guardrails, desktop error cleanup, and final validation.
+  - Defect closure: DEF-EP14-001 to DEF-EP14-008 fixed.
+  - Validation baseline: 576 tests, 92.22% coverage, 6/6 gates PASS, 6/6 practical tests PASS.
+  - Scope guard retained: candlestick patterns and support/resistance remain geometric (not causality-constrained).
+  - Governance notes: documented temporary gate/scope deviation with explicit corrective closure.
 - EP-08+ and further strategic packages: Planned
   - To be activated only after explicit Product Owner approval.
 
@@ -50,6 +56,7 @@ It is a planning document, not a source of verified quality metrics.
 
 - Forecast/projection domain engines are considered stable and not part of active refactoring scope unless a verified engine defect appears.
 - Roadmap V3.0 strategic goals, timelines, and time budgets remain unchanged.
+- Optimization directives 81901/81902 are binding implementation guardrails for all future packages and do not change Roadmap V3.0 scope.
 - EP-DEF-11 closure does not imply complete causal look-ahead safety for the full production chain.
 - EP-DEF-12 technical acceptance does not imply system-wide look-ahead freedom for the full production chain.
 - Productive temporal market-data integration, causal pivot/swing and support/resistance integration, and downstream causal analysis integration remain pending explicit packages.

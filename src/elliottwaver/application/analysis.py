@@ -488,6 +488,7 @@ class CausalCandleToSwingPreparationPort(Protocol):
         request: TimeframeAnalysisRequest,
         *,
         as_of: datetime,
+        prefix_available_at_lower_bound: datetime | None = None,
     ) -> tuple[Swing, ...]:
         """Return causality-bounded swings for downstream detection."""
 
@@ -527,6 +528,7 @@ class AnalyzeTimeframeService:
         tuple[Candle, ...],
         tuple[TemporalCandleRecord, ...],
         CausalCandleToSwingPreparationPort | None,
+        datetime | None,
     ]:
         maximum_candles = request.maximum_candles
         if request.as_of is None:
@@ -537,7 +539,7 @@ class AnalyzeTimeframeService:
                 request.end_time,
                 maximum_candles=maximum_candles,
             )
-            return candles, (), None
+            return candles, (), None, None
 
         if not isinstance(self.market_data_provider, TemporalMarketDataProvider):
             message = (
@@ -563,11 +565,21 @@ class AnalyzeTimeframeService:
             all_temporal_records,
             as_of=request.as_of,
         )
+        prefix_available_at_lower_bound: datetime | None = None
         if maximum_candles is not None:
+            prefix_available_at_lower_bound = _trimmed_prefix_available_at_lower_bound(
+                temporal_records,
+                maximum_candles=maximum_candles,
+            )
             temporal_records = temporal_records[-maximum_candles:]
 
         candles = tuple(record.candle for record in temporal_records)
-        return candles, temporal_records, self.swing_preparation_port
+        return (
+            candles,
+            temporal_records,
+            self.swing_preparation_port,
+            prefix_available_at_lower_bound,
+        )
 
     def _prepare_swings(
         self,
@@ -575,6 +587,7 @@ class AnalyzeTimeframeService:
         candles: tuple[Candle, ...],
         temporal_records: tuple[TemporalCandleRecord, ...],
         causal_swing_preparation_port: CausalCandleToSwingPreparationPort | None,
+        prefix_available_at_lower_bound: datetime | None,
     ) -> tuple[Swing, ...]:
         if not candles:
             return ()
@@ -590,6 +603,7 @@ class AnalyzeTimeframeService:
             temporal_records,
             request,
             as_of=request.as_of,
+            prefix_available_at_lower_bound=prefix_available_at_lower_bound,
         )
 
     def analyze(self, request: TimeframeAnalysisRequest) -> TimeframeAnalysisResult:
@@ -597,7 +611,12 @@ class AnalyzeTimeframeService:
 
         requested_at = self.analysis_clock.now()
         analysis_id = self.analysis_id_provider.next_analysis_id()
-        candles, temporal_records, causal_swing_preparation_port = self._load_market_inputs(request)
+        (
+            candles,
+            temporal_records,
+            causal_swing_preparation_port,
+            prefix_available_at_lower_bound,
+        ) = self._load_market_inputs(request)
 
         issues: list[AnalysisIssue] = []
         if not candles:
@@ -621,6 +640,7 @@ class AnalyzeTimeframeService:
             candles,
             temporal_records,
             causal_swing_preparation_port,
+            prefix_available_at_lower_bound,
         )
         if candles and not prepared_swings:
             issues.append(
@@ -816,6 +836,31 @@ def _causal_confirmed_prefix_records(
             break
         prefix.append(record)
     return tuple(prefix)
+
+
+def _trimmed_prefix_available_at_lower_bound(
+    records: tuple[TemporalCandleRecord, ...],
+    *,
+    maximum_candles: int,
+) -> datetime | None:
+    if maximum_candles <= 0:
+        message = "maximum_candles must be greater than zero"
+        raise DomainError(message)
+
+    trimmed_count = len(records) - maximum_candles
+    if trimmed_count <= 0:
+        return None
+
+    lower_bound: datetime | None = None
+    for record in records[:trimmed_count]:
+        available_at = record.temporal_semantics.available_at
+        if available_at is None:
+            message = "trimmed confirmed records must have available_at"
+            raise DomainError(message)
+        if lower_bound is None or available_at > lower_bound:
+            lower_bound = available_at
+
+    return lower_bound
 
 
 def _collect_multi_timeframe_issues(
