@@ -4,7 +4,7 @@ import threading
 import tkinter as tk
 from contextlib import suppress
 from csv import DictReader
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -210,6 +210,32 @@ def test_format_analysis_overview_renders_stage_symbol_and_issues() -> None:
     assert "Symbol:" in overview
     assert "Timeframes angefragt:" in overview
     assert "Issues:" in overview
+
+
+def test_format_analysis_overview_includes_causal_scope_note() -> None:
+    analysis = make_analysis_response(
+        selected_wave=make_selected_wave_candidate(score_percent="90"),
+        confluence_percent="80",
+    )
+    timeframe_result = analysis.timeframe_results[0]
+    analysis_with_note = replace(
+        analysis,
+        timeframe_results=(
+            replace(
+                timeframe_result,
+                causal_output_scope_note=(
+                    "Candlestick patterns and support/resistance are currently geometric outputs "
+                    "and are not yet causality-constrained."
+                ),
+            ),
+        ),
+    )
+    forecast = ForecastEngine().generate(analysis_with_note)
+    result = AnalysisApplicationResult(analysis=analysis_with_note, forecast=forecast)
+
+    overview = format_analysis_overview(result)
+
+    assert "Kausalmodus-Hinweis" in overview
 
 
 def test_human_readable_error_contains_user_hint() -> None:

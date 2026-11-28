@@ -1,14 +1,15 @@
 # ElliottWaver - Engineering Handover
 
 Paket: EP-DEF-13
-Status: TECHNISCH AKZEPTIERT (Git-Integration ausstehend)
+Status: VERIFIZIERT (Post-Merge abgeschlossen)
 Datum: 2026-11-28
-Branch / HEAD: main / ed8514f657bbf1c2decb54a68ee3d2a03908b8bf
+Branch / HEAD: main / 890163e699a8a09d23ff001a971928831cadc1e5
 
 ## EP-DEF-13 E1 Dokumentationsabschluss
 
 - EP-DEF-12 ist offiziell abgeschlossen auf Main-SHA `ed8514f657bbf1c2decb54a68ee3d2a03908b8bf`.
-- EP-DEF-13 ist technisch akzeptiert, aber noch nicht als Git-Integrationsabschluss markiert.
+- EP-DEF-13 ist post-merge abgeschlossen auf Main-SHA `890163e699a8a09d23ff001a971928831cadc1e5`.
+- Baseline-Tree-Korrektur dokumentiert auf `c7d73e29684b703ecba988b91890efc00c9c90d8`.
 - Dokumentierter Fokus: Pivot-/Swing-Zeitmodell und kausaler Swing-Preparation-Adapter.
 - Defektstatus: `DEF-EP13-001` behoben.
 - Validierungsstatus: C01-C10 PASS.

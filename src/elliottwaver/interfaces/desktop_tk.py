@@ -545,6 +545,14 @@ def format_analysis_overview(result: AnalysisApplicationResult) -> str:
     else:
         lines.append("Issues: keine")
 
+    for timeframe_result in analysis.timeframe_results:
+        if timeframe_result.causal_output_scope_note is None:
+            continue
+        lines.append(
+            "Kausalmodus-Hinweis "
+            f"({timeframe_result.timeframe.value}): {timeframe_result.causal_output_scope_note}"
+        )
+
     return "\n".join(lines)
 
 

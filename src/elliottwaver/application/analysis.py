@@ -16,6 +16,7 @@ from elliottwaver.domain.confluence import (
     MultiTimeframeConfluenceResult,
 )
 from elliottwaver.domain.detection import DetectionResult, WaveDetector
+from elliottwaver.domain.market import ConfirmationTimestampStatus
 from elliottwaver.domain.multi_timeframe import (
     MultiTimeframeAnalysis,
     MultiTimeframeAnalyzer,
@@ -31,6 +32,10 @@ if TYPE_CHECKING:
     from elliottwaver.core.shared.identifiers import EntityId
     from elliottwaver.domain.market import Candle, Swing
 
+from elliottwaver.application.temporal_market_data import (
+    TemporalCandleRecord,
+    TemporalMarketDataProvider,
+)
 
 _ZERO = 0
 _UTC_OFFSET = UTC.utcoffset(None)
@@ -122,10 +127,13 @@ class TimeframeAnalysisRequest:
     start_time: datetime
     end_time: datetime
     maximum_candles: int | None = None
+    as_of: datetime | None = None
 
     def __post_init__(self) -> None:
         _validate_utc_range(self.start_time, self.end_time, "start_time", "end_time")
         _validate_optional_positive_int(self.maximum_candles, "maximum_candles")
+        if self.as_of is not None:
+            _validate_utc_datetime(self.as_of, "as_of")
 
 
 @dataclass(frozen=True, slots=True)
@@ -138,10 +146,13 @@ class AnalysisRequest:
     end_time: datetime
     maximum_candles: int | None = None
     correlation_id: str | None = None
+    as_of: datetime | None = None
 
     def __post_init__(self) -> None:
         _validate_utc_range(self.start_time, self.end_time, "start_time", "end_time")
         _validate_optional_positive_int(self.maximum_candles, "maximum_candles")
+        if self.as_of is not None:
+            _validate_utc_datetime(self.as_of, "as_of")
 
         if not self.timeframe_requests:
             message = "timeframe_requests must not be empty"
@@ -296,6 +307,9 @@ class TimeframeAnalysisResult:
     detection_result: DetectionResult
     scoring_result: ScoringResult
     selection_result: SelectionResult
+    temporal_records: tuple[TemporalCandleRecord, ...] = ()
+    effective_as_of: datetime | None = None
+    causal_output_scope_note: str | None = None
     issues: tuple[AnalysisIssue, ...] = ()
     stage: AnalysisStage = AnalysisStage.MARKET_DATA
 
@@ -311,6 +325,20 @@ class TimeframeAnalysisResult:
         processed_timeframes = self.metadata.processed_timeframes
         if processed_timeframes not in ((), (self.request.timeframe,)):
             message = "metadata processed_timeframes must be empty or contain the request timeframe"
+            raise DomainError(message)
+
+        if self.effective_as_of is not None:
+            _validate_utc_datetime(self.effective_as_of, "effective_as_of")
+
+        if (
+            self.temporal_records
+            and tuple(record.candle for record in self.temporal_records) != self.candles
+        ):
+            message = "temporal_records candles must match candles"
+            raise DomainError(message)
+
+        if self.effective_as_of is None and self.temporal_records:
+            message = "effective_as_of is required when temporal_records are provided"
             raise DomainError(message)
 
         object.__setattr__(
@@ -451,6 +479,20 @@ class CandleToSwingPreparationPort(Protocol):
 
 
 @runtime_checkable
+class CausalCandleToSwingPreparationPort(Protocol):
+    """Prepare swings using temporal confirmation semantics and an as_of cutoff."""
+
+    def prepare_swings_causal(
+        self,
+        records: tuple[TemporalCandleRecord, ...],
+        request: TimeframeAnalysisRequest,
+        *,
+        as_of: datetime,
+    ) -> tuple[Swing, ...]:
+        """Return causality-bounded swings for downstream detection."""
+
+
+@runtime_checkable
 class AnalyzeTimeframeUseCase(Protocol):
     """Use-case contract for a single timeframe analysis."""
 
@@ -478,19 +520,86 @@ class AnalyzeTimeframeService:
     scorer: WaveScorer = field(default_factory=WaveScorer)
     selector: WaveSelector = field(default_factory=WaveSelector)
 
+    def _load_market_inputs(
+        self,
+        request: TimeframeAnalysisRequest,
+    ) -> tuple[
+        tuple[Candle, ...],
+        tuple[TemporalCandleRecord, ...],
+        CausalCandleToSwingPreparationPort | None,
+    ]:
+        maximum_candles = request.maximum_candles
+        if request.as_of is None:
+            candles = self.market_data_provider.load_candles(
+                request.symbol,
+                request.timeframe,
+                request.start_time,
+                request.end_time,
+                maximum_candles=maximum_candles,
+            )
+            return candles, (), None
+
+        if not isinstance(self.market_data_provider, TemporalMarketDataProvider):
+            message = (
+                "as_of requires a market_data_provider implementing "
+                "TemporalMarketDataProvider"
+            )
+            raise DomainError(message)
+
+        if not isinstance(self.swing_preparation_port, CausalCandleToSwingPreparationPort):
+            message = (
+                "as_of requires a swing_preparation_port implementing "
+                "CausalCandleToSwingPreparationPort"
+            )
+            raise DomainError(message)
+
+        all_temporal_records = self.market_data_provider.load_candle_records(
+            request.symbol,
+            request.timeframe,
+            request.start_time,
+            request.end_time,
+            maximum_candles=None,
+        )
+        temporal_records = _causal_confirmed_prefix_records(
+            all_temporal_records,
+            as_of=request.as_of,
+        )
+        if maximum_candles is not None:
+            temporal_records = temporal_records[-maximum_candles:]
+
+        candles = tuple(record.candle for record in temporal_records)
+        return candles, temporal_records, self.swing_preparation_port
+
+    def _prepare_swings(
+        self,
+        request: TimeframeAnalysisRequest,
+        candles: tuple[Candle, ...],
+        temporal_records: tuple[TemporalCandleRecord, ...],
+        causal_swing_preparation_port: CausalCandleToSwingPreparationPort | None,
+    ) -> tuple[Swing, ...]:
+        if not candles:
+            return ()
+
+        if request.as_of is None:
+            return self.swing_preparation_port.prepare_swings(candles, request)
+
+        if causal_swing_preparation_port is None:
+            message = "causal swing preparation port must be resolved for as_of analysis"
+            raise DomainError(message)
+
+        return causal_swing_preparation_port.prepare_swings_causal(
+            temporal_records,
+            request,
+            as_of=request.as_of,
+        )
+
     def analyze(self, request: TimeframeAnalysisRequest) -> TimeframeAnalysisResult:
         """Analyze one timeframe without mutating the request or recomputing domain logic."""
 
         requested_at = self.analysis_clock.now()
         analysis_id = self.analysis_id_provider.next_analysis_id()
-        maximum_candles = request.maximum_candles
-
-        candles = self.market_data_provider.load_candles(
-            request.symbol,
-            request.timeframe,
-            request.start_time,
-            request.end_time,
-            maximum_candles=maximum_candles,
+        candles, temporal_records, causal_swing_preparation_port = self._load_market_inputs(
+            request
         )
 
         issues: list[AnalysisIssue] = []
@@ -510,8 +619,11 @@ class AnalyzeTimeframeService:
                 )
             )
 
-        prepared_swings = (
-            self.swing_preparation_port.prepare_swings(candles, request) if candles else ()
+        prepared_swings = self._prepare_swings(
+            request,
+            candles,
+            temporal_records,
+            causal_swing_preparation_port,
         )
         if candles and not prepared_swings:
             issues.append(
@@ -576,6 +688,14 @@ class AnalyzeTimeframeService:
             request=request,
             metadata=metadata,
             candles=candles,
+            temporal_records=temporal_records,
+            effective_as_of=request.as_of,
+            causal_output_scope_note=(
+                "Candlestick patterns and support/resistance are currently geometric outputs "
+                "and are not yet causality-constrained."
+                if request.as_of is not None
+                else None
+            ),
             prepared_swings=prepared_swings,
             detection_result=detection_result,
             scoring_result=scoring_result,
@@ -680,7 +800,25 @@ def _resolved_timeframe_request(
         start_time=request.start_time,
         end_time=request.end_time,
         maximum_candles=maximum_candles,
+        as_of=request.as_of,
     )
+
+
+def _causal_confirmed_prefix_records(
+    records: tuple[TemporalCandleRecord, ...],
+    *,
+    as_of: datetime,
+) -> tuple[TemporalCandleRecord, ...]:
+    _validate_utc_datetime(as_of, "as_of")
+    prefix: list[TemporalCandleRecord] = []
+    for record in records:
+        if (
+            record.temporal_semantics.confirmation_status(as_of=as_of)
+            is not ConfirmationTimestampStatus.CONFIRMED
+        ):
+            break
+        prefix.append(record)
+    return tuple(prefix)
 
 
 def _collect_multi_timeframe_issues(
@@ -850,6 +988,7 @@ __all__ = [
     "AnalyzeTimeframeService",
     "AnalyzeTimeframeUseCase",
     "CandleToSwingPreparationPort",
+    "CausalCandleToSwingPreparationPort",
     "MarketDataProvider",
     "TimeframeAnalysisRequest",
     "TimeframeAnalysisResult",

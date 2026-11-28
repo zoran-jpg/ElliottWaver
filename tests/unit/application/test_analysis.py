@@ -26,10 +26,12 @@ from elliottwaver.application import (
     AnalyzeTimeframeService,
     AnalyzeTimeframeUseCase,
     CandleToSwingPreparationPort,
+    CausalCandleToSwingPreparationPort,
     MarketDataProvider,
     TimeframeAnalysisRequest,
     TimeframeAnalysisResult,
 )
+from elliottwaver.application.temporal_market_data import TemporalCandleRecord
 from elliottwaver.core.market import Symbol
 from elliottwaver.core.market import Timeframe as MarketTimeframe
 from elliottwaver.core.shared.errors import DomainError
@@ -39,7 +41,14 @@ from elliottwaver.domain.confluence import (
     MultiTimeframeConfluenceResult,
 )
 from elliottwaver.domain.detection import DetectionResult, WaveCandidate
-from elliottwaver.domain.market import Candle, Pivot, PivotType, Price, Swing
+from elliottwaver.domain.market import (
+    Candle,
+    CandleTemporalSemantics,
+    Pivot,
+    PivotType,
+    Price,
+    Swing,
+)
 from elliottwaver.domain.market.wave import Wave, WaveDegree, WaveType
 from elliottwaver.domain.multi_timeframe import (
     MultiTimeframeAnalysis,
@@ -80,6 +89,34 @@ def make_candle() -> Candle:
         low=Price.parse("90"),
         close=Price.parse("105"),
         volume=Decimal("1"),
+    )
+
+
+def make_temporal_record(
+    *,
+    opened_hour: int,
+    available_hour: int,
+) -> TemporalCandleRecord:
+    closed_hour = opened_hour + 1
+    resolved_available_hour = max(available_hour, closed_hour)
+    candle = Candle(
+        symbol=SYMBOL,
+        timeframe=MarketTimeframe.ONE_DAY,
+        opened_at=make_timeframe(opened_hour),
+        open=Price.parse("100"),
+        high=Price.parse("110"),
+        low=Price.parse("90"),
+        close=Price.parse("105"),
+        volume=Decimal("1"),
+    )
+    return TemporalCandleRecord(
+        candle=candle,
+        temporal_semantics=CandleTemporalSemantics(
+            opened_at=candle.opened_at,
+            closed_at=make_timeframe(closed_hour),
+            available_at=make_timeframe(resolved_available_hour),
+            is_closed=True,
+        ),
     )
 
 
@@ -340,6 +377,42 @@ class RecordingSwingPreparationPort:
         return self.swings
 
 
+class RecordingTemporalMarketDataProvider(RecordingMarketDataProvider):
+    def __init__(self, records: tuple[TemporalCandleRecord, ...]) -> None:
+        super().__init__(tuple(record.candle for record in records))
+        self.records = records
+        self.record_calls: list[tuple[Symbol, MarketTimeframe, datetime, datetime, int | None]] = []
+
+    def load_candle_records(
+        self,
+        symbol: Symbol,
+        timeframe: MarketTimeframe,
+        start_time: datetime,
+        end_time: datetime,
+        maximum_candles: int | None = None,
+    ) -> tuple[TemporalCandleRecord, ...]:
+        self.record_calls.append((symbol, timeframe, start_time, end_time, maximum_candles))
+        return self.records
+
+
+class RecordingCausalSwingPreparationPort(RecordingSwingPreparationPort):
+    def __init__(self, swings: tuple[Swing, ...]) -> None:
+        super().__init__(swings)
+        self.causal_calls: list[
+            tuple[tuple[TemporalCandleRecord, ...], TimeframeAnalysisRequest, datetime]
+        ] = []
+
+    def prepare_swings_causal(
+        self,
+        records: tuple[TemporalCandleRecord, ...],
+        request: TimeframeAnalysisRequest,
+        *,
+        as_of: datetime,
+    ) -> tuple[Swing, ...]:
+        self.causal_calls.append((records, request, as_of))
+        return self.swings
+
+
 class EmptyDetector:
     def detect(self, _swings: tuple[Swing, ...]) -> DetectionResult:
         return DetectionResult()
@@ -416,6 +489,15 @@ def test_timeframe_analysis_request_valid_invalid_and_immutable() -> None:
 
     assert request.maximum_candles == 100
 
+    request_with_as_of = TimeframeAnalysisRequest(
+        symbol=SYMBOL,
+        timeframe=MarketTimeframe.ONE_DAY,
+        start_time=REQUEST_START,
+        end_time=REQUEST_END,
+        as_of=REQUEST_END,
+    )
+    assert request_with_as_of.as_of == REQUEST_END
+
     with pytest.raises(FrozenInstanceError):
         request.__setattr__("maximum_candles", 5)
 
@@ -444,6 +526,15 @@ def test_timeframe_analysis_request_valid_invalid_and_immutable() -> None:
             maximum_candles=0,
         )
 
+    with pytest.raises(DomainError, match="as_of must be timezone-aware UTC"):
+        TimeframeAnalysisRequest(
+            symbol=SYMBOL,
+            timeframe=MarketTimeframe.ONE_DAY,
+            start_time=REQUEST_START,
+            end_time=REQUEST_END,
+            as_of=datetime(2026, 7, 19, 4, 0),  # noqa: DTZ001
+        )
+
 
 def test_analysis_request_validates_and_normalizes_timeframes() -> None:
     h4 = TimeframeAnalysisRequest(
@@ -467,12 +558,14 @@ def test_analysis_request_validates_and_normalizes_timeframes() -> None:
         end_time=REQUEST_END,
         maximum_candles=80,
         correlation_id="  corr-001  ",
+        as_of=REQUEST_END,
     )
 
     assert request.timeframes == (MarketTimeframe.ONE_DAY, MarketTimeframe.FOUR_HOURS)
     assert request.maximum_candles_for(MarketTimeframe.FOUR_HOURS) == 40
     assert request.maximum_candles_for(MarketTimeframe.ONE_DAY) == 80
     assert request.correlation_id == CORRELATION_ID
+    assert request.as_of == REQUEST_END
 
     with pytest.raises(FrozenInstanceError):
         request.__setattr__("maximum_candles", 10)
@@ -507,6 +600,15 @@ def test_analysis_request_validates_and_normalizes_timeframes() -> None:
             timeframe_requests=(d1,),
             start_time=REQUEST_END,
             end_time=REQUEST_START,
+        )
+
+    with pytest.raises(DomainError, match="as_of must be timezone-aware UTC"):
+        AnalysisRequest(
+            symbol=SYMBOL,
+            timeframe_requests=(d1,),
+            start_time=REQUEST_START,
+            end_time=REQUEST_END,
+            as_of=datetime(2026, 7, 19, 4, 0),  # noqa: DTZ001
         )
 
 
@@ -653,6 +755,17 @@ def test_analysis_protocols_accept_simple_fakes() -> None:
         ) -> tuple[Swing, ...]:
             return ()
 
+    class FakeCausalSwingPort(FakeSwingPort):
+        def prepare_swings_causal(
+            self,
+            _records: tuple[TemporalCandleRecord, ...],
+            _request: TimeframeAnalysisRequest,
+            *,
+            as_of: datetime,
+        ) -> tuple[Swing, ...]:
+            _ = as_of
+            return ()
+
     class FakeTimeframeUseCase:
         def analyze(self, request: TimeframeAnalysisRequest) -> TimeframeAnalysisResult:
             return make_timeframe_analysis_result(
@@ -674,6 +787,7 @@ def test_analysis_protocols_accept_simple_fakes() -> None:
     assert isinstance(FakeClock(), AnalysisClock)
     assert isinstance(FakeIdProvider(), AnalysisIdProvider)
     assert isinstance(FakeSwingPort(), CandleToSwingPreparationPort)
+    assert isinstance(FakeCausalSwingPort(), CausalCandleToSwingPreparationPort)
     assert isinstance(FakeTimeframeUseCase(), AnalyzeTimeframeUseCase)
     assert isinstance(FakeMultiTimeframeUseCase(), AnalyzeMultiTimeframeUseCase)
 
@@ -811,6 +925,76 @@ def test_analyze_timeframe_service_is_deterministic_and_propagates_programming_e
 
     with pytest.raises(RuntimeError, match="boom"):
         exploding_service.analyze(request)
+
+
+def test_analyze_timeframe_service_uses_causal_pipeline_when_as_of_is_set() -> None:
+    records = (
+        make_temporal_record(opened_hour=0, available_hour=0),
+        make_temporal_record(opened_hour=1, available_hour=1),
+        make_temporal_record(opened_hour=2, available_hour=2),
+        make_temporal_record(opened_hour=3, available_hour=3),
+        make_temporal_record(opened_hour=4, available_hour=7),
+        make_temporal_record(opened_hour=5, available_hour=5),
+    )
+    market_data_provider = RecordingTemporalMarketDataProvider(records)
+    swing_port = RecordingCausalSwingPreparationPort(make_valid_swings())
+    service = AnalyzeTimeframeService(
+        market_data_provider=market_data_provider,
+        swing_preparation_port=swing_port,
+        analysis_clock=StaticClock(REQUESTED_AT),
+        analysis_id_provider=StaticIdProvider(ANALYSIS_ID),
+    )
+    request = TimeframeAnalysisRequest(
+        symbol=SYMBOL,
+        timeframe=MarketTimeframe.ONE_DAY,
+        start_time=REQUEST_START,
+        end_time=REQUEST_END,
+        maximum_candles=2,
+        as_of=make_timeframe(5),
+    )
+
+    result = service.analyze(request)
+
+    assert market_data_provider.calls == []
+    assert market_data_provider.record_calls[0][-1] is None
+    assert [record.candle.opened_at.hour for record in result.temporal_records] == [2, 3]
+    assert [candle.opened_at.hour for candle in result.candles] == [2, 3]
+    assert len(swing_port.causal_calls) == 1
+    assert swing_port.calls == []
+    causal_records, _causal_request, causal_as_of = swing_port.causal_calls[0]
+    assert [record.candle.opened_at.hour for record in causal_records] == [2, 3]
+    assert causal_as_of == make_timeframe(5)
+    assert result.effective_as_of == make_timeframe(5)
+    assert result.causal_output_scope_note is not None
+
+
+def test_analyze_timeframe_service_rejects_silent_fallback_in_causal_mode() -> None:
+    as_of_request = TimeframeAnalysisRequest(
+        symbol=SYMBOL,
+        timeframe=MarketTimeframe.ONE_DAY,
+        start_time=REQUEST_START,
+        end_time=REQUEST_END,
+        as_of=REQUEST_END,
+    )
+
+    with pytest.raises(DomainError, match="TemporalMarketDataProvider"):
+        AnalyzeTimeframeService(
+            market_data_provider=RecordingMarketDataProvider((make_candle(),)),
+            swing_preparation_port=RecordingCausalSwingPreparationPort(make_valid_swings()),
+            analysis_clock=StaticClock(REQUESTED_AT),
+            analysis_id_provider=StaticIdProvider(ANALYSIS_ID),
+        ).analyze(as_of_request)
+
+    temporal_provider = RecordingTemporalMarketDataProvider(
+        (make_temporal_record(opened_hour=0, available_hour=0),)
+    )
+    with pytest.raises(DomainError, match="CausalCandleToSwingPreparationPort"):
+        AnalyzeTimeframeService(
+            market_data_provider=temporal_provider,
+            swing_preparation_port=RecordingSwingPreparationPort(make_valid_swings()),
+            analysis_clock=StaticClock(REQUESTED_AT),
+            analysis_id_provider=StaticIdProvider(ANALYSIS_ID),
+        ).analyze(as_of_request)
 
 
 def test_analyze_multi_timeframe_service_handles_full_partial_empty_and_integration_paths() -> None:
