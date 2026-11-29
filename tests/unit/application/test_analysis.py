@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import FrozenInstanceError
+from dataclasses import FrozenInstanceError, replace
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any, cast
@@ -44,6 +44,7 @@ from elliottwaver.domain.detection import DetectionResult, WaveCandidate
 from elliottwaver.domain.market import (
     Candle,
     CandleTemporalSemantics,
+    ConfirmationTimestampStatus,
     Pivot,
     PivotType,
     Price,
@@ -976,7 +977,13 @@ def test_analyze_timeframe_service_uses_causal_pipeline_when_as_of_is_set() -> N
     assert [record.candle.opened_at.hour for record in causal_records] == [2, 3]
     assert causal_as_of == make_timeframe(5)
     assert causal_prefix_available_at_lower_bound == make_timeframe(2)
+    assert all(
+        record.temporal_semantics.confirmation_status(as_of=causal_as_of)
+        is ConfirmationTimestampStatus.CONFIRMED
+        for record in causal_records
+    )
     assert result.effective_as_of == make_timeframe(5)
+    assert result.pattern_confirmation_lower_bound == make_timeframe(2)
     assert result.causal_output_scope_note is not None
 
 
@@ -1007,6 +1014,21 @@ def test_analyze_timeframe_service_passes_no_prefix_lower_bound_without_tail_sli
 
     assert len(swing_port.causal_calls) == 1
     assert swing_port.causal_calls[0][3] is None
+
+
+def test_timeframe_analysis_result_rejects_pattern_lower_bound_after_effective_as_of() -> None:
+    timeframe_result = make_timeframe_analysis_result(
+        MarketTimeframe.ONE_DAY,
+        processed=True,
+        selected=True,
+    )
+
+    with pytest.raises(DomainError, match="must not be after effective_as_of"):
+        _ = replace(
+            timeframe_result,
+            effective_as_of=make_timeframe(5),
+            pattern_confirmation_lower_bound=make_timeframe(6),
+        )
 
 
 def test_analyze_timeframe_service_legacy_mode_never_uses_causal_calls() -> None:

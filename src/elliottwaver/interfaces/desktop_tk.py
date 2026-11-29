@@ -620,8 +620,9 @@ def format_analysis_overview(
 
     if requested_as_of is not None:
         lines.append(
-            "Kausalmodus-Hinweis: Candlestick-Patterns und Support/Resistance-Zonen "
-            "sind derzeit nicht kausal bestaetigt."
+            "Kausalmodus-Hinweis: Candlestick-Patterns zeigen je nach Verfugbarkeit "
+            "confirmed/pending/unknown; "
+            "Support/Resistance-Zonen bleiben explizit geometrisch (nicht kausal)."
         )
 
     if analysis.issues:

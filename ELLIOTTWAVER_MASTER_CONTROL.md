@@ -1,25 +1,30 @@
 ELLIOTTWAVER — MASTER CONTROL
 Version: 1.0
 Erstellt: 2026-11-20
-Status: Steuerungsgrundlage; DEF-GOV-001 abgeschlossen, EP-DEF-13 offiziell abgeschlossen auf Main (Baseline-SHA 890163e699a8a09d23ff001a971928831cadc1e5, Baseline-Tree c7d73e29684b703ecba988b91890efc00c9c90d8), EP-DEF-14 technisch und visuell akzeptiert
+Status: Steuerungsgrundlage; DEF-GOV-001 abgeschlossen, EP-DEF-14 offiziell abgeschlossen, EP15 technisch und visuell akzeptiert (Git-Integration ausstehend)
 Gültigkeit: Verbindlicher Arbeitsauftrag für GitHub Copilot im ElliottWaver-Repository.
 Hinweis: Historische Implementierungs- und Testergebnisse sind Berichte, keine aktuelle Repository-Verifikation.
 0. Schnellstart für Copilot
 Rolle: Senior Implementation Engineer. Lies diese Datei vollständig, prüfe die bestehenden Repository-Regeln (insbesondere .github/copilot-instructions.md) und befolge die strengere Sicherheitsregel bei Konflikten. Arbeite nur am ausdrücklich freigegebenen Paket.
 
-Aktuell freigegeben: EP-DEF-14 — Produktive as_of-Integration, kausale Guardrails, Desktop-Fehlerbereinigung und Abschlussvalidierung.
-Vorheriges Paket: EP-DEF-13 — Pivot/Swing-Zeitmodell, kausaler Adapter und Dokumentationssynchronisation (offiziell abgeschlossen).
+Aktuell freigegeben: EP15-DP — Documentation and Preflight.
+Vorheriges Paket: EP15-PV — Final Productive Verification.
 Startbedingung: Implementierungsfreigabe liegt vor; Git-Schreiboperationen bleiben separat genehmigungspflichtig.
 
 Nach jedem Paket: Prüfergebnisse in engineering/HANDOVER.md dokumentieren, Änderungen und offene Risiken offenlegen, dann STOPP. Keine Folgepakete oder Commits ohne gesonderte Freigabe.
 
-Aktualisierung 2026-11-29 (EP-DEF-14 Abschlussstand):
-- EP-DEF-13 ist offiziell abgeschlossen auf Main-SHA 890163e699a8a09d23ff001a971928831cadc1e5.
-- EP-DEF-14 ist technisch und visuell akzeptiert.
-- Nachgewiesener Qualitätsstand EP-DEF-14: 576 Tests, 92.22% Coverage, 6/6 Gates PASS, 6/6 Praxistests PASS.
-- Produktive as_of-Integration und Desktop-Fehlerbereinigung sind umgesetzt.
-- Candlestick-Patterns und Support/Resistance bleiben weiterhin als nicht kausal bestaetigte, geometrische Outputs gekennzeichnet.
-- RMDV bleibt ohne reale Marktdatenvalidierung.
+Aktualisierung 2026-11-29 (EP15-DP Abschlussstand):
+- EP14 ist offiziell abgeschlossen.
+- EP15 ist technisch und visuell akzeptiert.
+- EP15 Merge/Git-Integration ist ausstehend.
+- Nachgewiesener Qualitätsstand EP15: 600 Tests, 92.24% Coverage, 6/6 Gates PASS, 5/5 Praxistests PASS.
+- Defekt- und Governance-Abschluss EP15: DEF-EP15-001 bis DEF-EP15-006 sowie GOV-EP15-001 geschlossen.
+- Kontext-/Prefix-Kausalität ist produktiv belegt; Confirmed-at-Korrektur fuer dragonfly_doji wurde von 08:05 UTC auf 11:30 UTC korrigiert.
+- Geometrische Regeln sind laut Review unveraendert.
+- Support/Resistance bleibt weiterhin nicht kausal.
+- RMDV bleibt ohne echte Marktdatenvalidierung.
+- Prefix-Performance-Optimierung ist fuer EP17 vorzumerken.
+- Roadmap V3.0 bleibt unveraendert.
 
 Verbindliche Entwicklungsrichtlinien (OPT-81901/OPT-81902):
 - Bei jedem Engineering Package sind zusaetzlich zu pruefen und zu hinterfragen: mathematische Korrektheit, numerische Stabilitaet, zeitliche Kausalitaet, Datenqualitaet, algorithmische Effizienz, Modularitaet/Wiederverwendbarkeit, CPU/RAM-Verbrauch, Testqualitaet inkl. Grenzfaelle, redundante Berechnungen, Schnittstellen/Erweiterbarkeit.
