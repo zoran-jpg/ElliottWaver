@@ -309,6 +309,7 @@ class TimeframeAnalysisResult:
     selection_result: SelectionResult
     temporal_records: tuple[TemporalCandleRecord, ...] = ()
     effective_as_of: datetime | None = None
+    pattern_confirmation_lower_bound: datetime | None = None
     causal_output_scope_note: str | None = None
     issues: tuple[AnalysisIssue, ...] = ()
     stage: AnalysisStage = AnalysisStage.MARKET_DATA
@@ -329,6 +330,24 @@ class TimeframeAnalysisResult:
 
         if self.effective_as_of is not None:
             _validate_utc_datetime(self.effective_as_of, "effective_as_of")
+
+        if self.pattern_confirmation_lower_bound is not None:
+            _validate_utc_datetime(
+                self.pattern_confirmation_lower_bound,
+                "pattern_confirmation_lower_bound",
+            )
+
+        if self.pattern_confirmation_lower_bound is not None and self.effective_as_of is None:
+            message = "pattern_confirmation_lower_bound requires effective_as_of"
+            raise DomainError(message)
+
+        if (
+            self.pattern_confirmation_lower_bound is not None
+            and self.effective_as_of is not None
+            and self.pattern_confirmation_lower_bound > self.effective_as_of
+        ):
+            message = "pattern_confirmation_lower_bound must not be after effective_as_of"
+            raise DomainError(message)
 
         if (
             self.temporal_records
@@ -707,9 +726,10 @@ class AnalyzeTimeframeService:
             candles=candles,
             temporal_records=temporal_records,
             effective_as_of=request.as_of,
+            pattern_confirmation_lower_bound=prefix_available_at_lower_bound,
             causal_output_scope_note=(
-                "Candlestick patterns and support/resistance are currently geometric outputs "
-                "and are not yet causality-constrained."
+                "Candlestick patterns are causality-constrained; support/resistance "
+                "remains geometric and is not causality-constrained."
                 if request.as_of is not None
                 else None
             ),

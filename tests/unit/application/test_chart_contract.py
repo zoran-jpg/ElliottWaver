@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 import pytest
@@ -15,12 +15,20 @@ from elliottwaver.application import AnalysisApplicationResult
 from elliottwaver.application.analysis import AnalysisMetadata, AnalysisResponse, AnalysisStage
 from elliottwaver.application.chart_contract import build_chart_data_contract
 from elliottwaver.application.forecast import ForecastEngine
+from elliottwaver.application.temporal_market_data import TemporalCandleRecord
 from elliottwaver.core.market import Symbol
 from elliottwaver.core.market import Timeframe as MarketTimeframe
 from elliottwaver.core.shared.errors import DomainError
 from elliottwaver.core.shared.identifiers import EntityId
 from elliottwaver.domain.forecast import ForecastResult, ProjectionQuality
-from elliottwaver.domain.market import Candle, Pivot, PivotType, Price, Swing
+from elliottwaver.domain.market import (
+    Candle,
+    CandleTemporalSemantics,
+    Pivot,
+    PivotType,
+    Price,
+    Swing,
+)
 from elliottwaver.domain.market.wave import Wave, WaveType
 
 
@@ -421,3 +429,373 @@ def test_build_chart_data_contract_maps_candlestick_patterns() -> None:
     assert patterns[0].pattern_type == "bullish_engulfing"
     assert patterns[0].short_label == "ENG+"
     assert patterns[0].direction == "bullish"
+    assert patterns[0].confirmation_status == "unknown"
+    assert patterns[0].confirmed_at is None
+
+
+def test_build_chart_data_contract_maps_causal_pattern_as_confirmed() -> None:
+    result = _build_chart_ready_result()
+    timeframe = result.analysis.timeframe_results[0]
+    as_of = datetime(2026, 7, 22, 3, 0, tzinfo=UTC)
+
+    symbol = Symbol("EURUSD")
+    one_hour = MarketTimeframe.ONE_HOUR
+    candles = (
+        Candle(
+            symbol=symbol,
+            timeframe=one_hour,
+            opened_at=datetime(2026, 7, 22, 0, 0, tzinfo=UTC),
+            open=Price.parse("100"),
+            high=Price.parse("101"),
+            low=Price.parse("97"),
+            close=Price.parse("98"),
+            volume=Decimal("10"),
+        ),
+        Candle(
+            symbol=symbol,
+            timeframe=one_hour,
+            opened_at=datetime(2026, 7, 22, 1, 0, tzinfo=UTC),
+            open=Price.parse("97"),
+            high=Price.parse("102"),
+            low=Price.parse("96"),
+            close=Price.parse("101"),
+            volume=Decimal("12"),
+        ),
+    )
+    temporal_records = (
+        TemporalCandleRecord(
+            candle=candles[0],
+            temporal_semantics=CandleTemporalSemantics(
+                opened_at=candles[0].opened_at,
+                closed_at=datetime(2026, 7, 22, 1, 0, tzinfo=UTC),
+                available_at=datetime(2026, 7, 22, 1, 5, tzinfo=UTC),
+                is_closed=True,
+            ),
+        ),
+        TemporalCandleRecord(
+            candle=candles[1],
+            temporal_semantics=CandleTemporalSemantics(
+                opened_at=candles[1].opened_at,
+                closed_at=datetime(2026, 7, 22, 2, 0, tzinfo=UTC),
+                available_at=datetime(2026, 7, 22, 2, 7, tzinfo=UTC),
+                is_closed=True,
+            ),
+        ),
+    )
+    analysis = replace(
+        result.analysis,
+        timeframe_results=(
+            replace(
+                timeframe,
+                candles=candles,
+                temporal_records=temporal_records,
+                request=replace(timeframe.request, as_of=as_of),
+                effective_as_of=as_of,
+            ),
+        ),
+    )
+
+    contract = build_chart_data_contract(
+        AnalysisApplicationResult(analysis=analysis, forecast=result.forecast)
+    )
+
+    pattern = contract.timeframe_data[0].candlestick_patterns[0]
+    assert pattern.pattern_type == "bullish_engulfing"
+    assert pattern.confirmation_status == "confirmed"
+    assert pattern.confirmed_at == datetime(2026, 7, 22, 2, 7, tzinfo=UTC)
+
+
+def test_build_chart_data_contract_maps_causal_pattern_as_pending() -> None:
+    result = _build_chart_ready_result()
+    timeframe = result.analysis.timeframe_results[0]
+    as_of = datetime(2026, 7, 22, 2, 0, tzinfo=UTC)
+
+    symbol = Symbol("EURUSD")
+    one_hour = MarketTimeframe.ONE_HOUR
+    candles = (
+        Candle(
+            symbol=symbol,
+            timeframe=one_hour,
+            opened_at=datetime(2026, 7, 22, 0, 0, tzinfo=UTC),
+            open=Price.parse("100"),
+            high=Price.parse("101"),
+            low=Price.parse("97"),
+            close=Price.parse("98"),
+            volume=Decimal("10"),
+        ),
+        Candle(
+            symbol=symbol,
+            timeframe=one_hour,
+            opened_at=datetime(2026, 7, 22, 1, 0, tzinfo=UTC),
+            open=Price.parse("97"),
+            high=Price.parse("102"),
+            low=Price.parse("96"),
+            close=Price.parse("101"),
+            volume=Decimal("12"),
+        ),
+    )
+    temporal_records = (
+        TemporalCandleRecord(
+            candle=candles[0],
+            temporal_semantics=CandleTemporalSemantics(
+                opened_at=candles[0].opened_at,
+                closed_at=datetime(2026, 7, 22, 1, 0, tzinfo=UTC),
+                available_at=datetime(2026, 7, 22, 1, 5, tzinfo=UTC),
+                is_closed=True,
+            ),
+        ),
+        TemporalCandleRecord(
+            candle=candles[1],
+            temporal_semantics=CandleTemporalSemantics(
+                opened_at=candles[1].opened_at,
+                closed_at=datetime(2026, 7, 22, 2, 0, tzinfo=UTC),
+                available_at=datetime(2026, 7, 22, 2, 7, tzinfo=UTC),
+                is_closed=True,
+            ),
+        ),
+    )
+    analysis = replace(
+        result.analysis,
+        timeframe_results=(
+            replace(
+                timeframe,
+                candles=candles,
+                temporal_records=temporal_records,
+                request=replace(timeframe.request, as_of=as_of),
+                effective_as_of=as_of,
+            ),
+        ),
+    )
+
+    contract = build_chart_data_contract(
+        AnalysisApplicationResult(analysis=analysis, forecast=result.forecast)
+    )
+
+    pattern = contract.timeframe_data[0].candlestick_patterns[0]
+    assert pattern.pattern_type == "bullish_engulfing"
+    assert pattern.confirmation_status == "pending"
+    assert pattern.confirmed_at is None
+
+
+def test_build_chart_data_contract_respects_pattern_confirmation_lower_bound() -> None:
+    result = _build_chart_ready_result()
+    timeframe = result.analysis.timeframe_results[0]
+    as_of = datetime(2026, 7, 22, 3, 0, tzinfo=UTC)
+
+    symbol = Symbol("EURUSD")
+    one_hour = MarketTimeframe.ONE_HOUR
+    candles = (
+        Candle(
+            symbol=symbol,
+            timeframe=one_hour,
+            opened_at=datetime(2026, 7, 22, 0, 0, tzinfo=UTC),
+            open=Price.parse("100"),
+            high=Price.parse("101"),
+            low=Price.parse("97"),
+            close=Price.parse("98"),
+            volume=Decimal("10"),
+        ),
+        Candle(
+            symbol=symbol,
+            timeframe=one_hour,
+            opened_at=datetime(2026, 7, 22, 1, 0, tzinfo=UTC),
+            open=Price.parse("97"),
+            high=Price.parse("102"),
+            low=Price.parse("96"),
+            close=Price.parse("101"),
+            volume=Decimal("12"),
+        ),
+    )
+    temporal_records = (
+        TemporalCandleRecord(
+            candle=candles[0],
+            temporal_semantics=CandleTemporalSemantics(
+                opened_at=candles[0].opened_at,
+                closed_at=datetime(2026, 7, 22, 1, 0, tzinfo=UTC),
+                available_at=datetime(2026, 7, 22, 1, 5, tzinfo=UTC),
+                is_closed=True,
+            ),
+        ),
+        TemporalCandleRecord(
+            candle=candles[1],
+            temporal_semantics=CandleTemporalSemantics(
+                opened_at=candles[1].opened_at,
+                closed_at=datetime(2026, 7, 22, 2, 0, tzinfo=UTC),
+                available_at=datetime(2026, 7, 22, 2, 7, tzinfo=UTC),
+                is_closed=True,
+            ),
+        ),
+    )
+    analysis = replace(
+        result.analysis,
+        timeframe_results=(
+            replace(
+                timeframe,
+                candles=candles,
+                temporal_records=temporal_records,
+                request=replace(timeframe.request, as_of=as_of),
+                effective_as_of=as_of,
+                pattern_confirmation_lower_bound=datetime(2026, 7, 22, 2, 30, tzinfo=UTC),
+            ),
+        ),
+    )
+
+    contract = build_chart_data_contract(
+        AnalysisApplicationResult(analysis=analysis, forecast=result.forecast)
+    )
+
+    pattern = contract.timeframe_data[0].candlestick_patterns[0]
+    assert pattern.pattern_type == "bullish_engulfing"
+    assert pattern.confirmation_status == "confirmed"
+    assert pattern.confirmed_at == datetime(2026, 7, 22, 2, 30, tzinfo=UTC)
+
+
+def test_build_chart_data_contract_uses_cumulative_prefix_without_lower_bound() -> None:
+    result = _build_chart_ready_result()
+    timeframe = result.analysis.timeframe_results[0]
+    as_of = datetime(2026, 7, 22, 11, 30, tzinfo=UTC)
+
+    symbol = Symbol("EURUSD")
+    one_hour = MarketTimeframe.ONE_HOUR
+    raw_rows = (
+        (0, "100", "101", "99", "100"),
+        (1, "100", "101", "97", "98"),
+        (2, "97", "102", "96", "101"),
+        (3, "101", "104", "100", "103"),
+        (4, "104", "105", "99", "100"),
+        (5, "98.5", "100", "90", "100"),
+        (6, "101", "110", "99", "99.5"),
+        (7, "100.4", "101", "90", "100"),
+    )
+
+    candles = tuple(
+        Candle(
+            symbol=symbol,
+            timeframe=one_hour,
+            opened_at=datetime(2026, 7, 22, hour, 0, tzinfo=UTC),
+            open=Price.parse(open_price),
+            high=Price.parse(high_price),
+            low=Price.parse(low_price),
+            close=Price.parse(close_price),
+            volume=Decimal("10"),
+        )
+        for hour, open_price, high_price, low_price, close_price in raw_rows
+    )
+
+    delayed_prefix_available_at = datetime(2026, 7, 22, 11, 30, tzinfo=UTC)
+    temporal_records = tuple(
+        TemporalCandleRecord(
+            candle=candle,
+            temporal_semantics=CandleTemporalSemantics(
+                opened_at=candle.opened_at,
+                closed_at=candle.opened_at + timedelta(hours=1),
+                available_at=(
+                    delayed_prefix_available_at
+                    if index == 0
+                    else candle.opened_at + timedelta(hours=1, minutes=5)
+                ),
+                is_closed=True,
+            ),
+        )
+        for index, candle in enumerate(candles)
+    )
+
+    analysis = replace(
+        result.analysis,
+        timeframe_results=(
+            replace(
+                timeframe,
+                candles=candles,
+                temporal_records=temporal_records,
+                request=replace(timeframe.request, as_of=as_of),
+                effective_as_of=as_of,
+                pattern_confirmation_lower_bound=None,
+            ),
+        ),
+    )
+
+    contract = build_chart_data_contract(
+        AnalysisApplicationResult(analysis=analysis, forecast=result.forecast)
+    )
+
+    patterns = tuple(
+        pattern
+        for pattern in contract.timeframe_data[0].candlestick_patterns
+        if pattern.pattern_type == "dragonfly_doji"
+        and pattern.ended_at == datetime(2026, 7, 22, 7, 0, tzinfo=UTC)
+    )
+
+    assert len(patterns) == 1
+    assert patterns[0].confirmation_status == "confirmed"
+    assert patterns[0].confirmed_at == delayed_prefix_available_at
+
+
+def test_build_chart_data_contract_uses_effective_as_of_instead_of_request_as_of() -> None:
+    result = _build_chart_ready_result()
+    timeframe = result.analysis.timeframe_results[0]
+
+    symbol = Symbol("EURUSD")
+    one_hour = MarketTimeframe.ONE_HOUR
+    candles = (
+        Candle(
+            symbol=symbol,
+            timeframe=one_hour,
+            opened_at=datetime(2026, 7, 22, 0, 0, tzinfo=UTC),
+            open=Price.parse("100"),
+            high=Price.parse("101"),
+            low=Price.parse("97"),
+            close=Price.parse("98"),
+            volume=Decimal("10"),
+        ),
+        Candle(
+            symbol=symbol,
+            timeframe=one_hour,
+            opened_at=datetime(2026, 7, 22, 1, 0, tzinfo=UTC),
+            open=Price.parse("97"),
+            high=Price.parse("102"),
+            low=Price.parse("96"),
+            close=Price.parse("101"),
+            volume=Decimal("12"),
+        ),
+    )
+    temporal_records = (
+        TemporalCandleRecord(
+            candle=candles[0],
+            temporal_semantics=CandleTemporalSemantics(
+                opened_at=candles[0].opened_at,
+                closed_at=datetime(2026, 7, 22, 1, 0, tzinfo=UTC),
+                available_at=datetime(2026, 7, 22, 1, 5, tzinfo=UTC),
+                is_closed=True,
+            ),
+        ),
+        TemporalCandleRecord(
+            candle=candles[1],
+            temporal_semantics=CandleTemporalSemantics(
+                opened_at=candles[1].opened_at,
+                closed_at=datetime(2026, 7, 22, 2, 0, tzinfo=UTC),
+                available_at=datetime(2026, 7, 22, 2, 7, tzinfo=UTC),
+                is_closed=True,
+            ),
+        ),
+    )
+    analysis = replace(
+        result.analysis,
+        timeframe_results=(
+            replace(
+                timeframe,
+                candles=candles,
+                temporal_records=temporal_records,
+                request=replace(timeframe.request, as_of=datetime(2026, 7, 22, 3, 0, tzinfo=UTC)),
+                effective_as_of=datetime(2026, 7, 22, 2, 0, tzinfo=UTC),
+            ),
+        ),
+    )
+
+    contract = build_chart_data_contract(
+        AnalysisApplicationResult(analysis=analysis, forecast=result.forecast)
+    )
+
+    pattern = contract.timeframe_data[0].candlestick_patterns[0]
+    assert pattern.pattern_type == "bullish_engulfing"
+    assert pattern.confirmation_status == "pending"
+    assert pattern.confirmed_at is None

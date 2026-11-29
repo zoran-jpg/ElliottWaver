@@ -1,5 +1,64 @@
 # ElliottWaver - Engineering Handover
 
+Paket: EP15-DP
+Status: TECHNISCH UND VISUELL AKZEPTIERT (Merge ausstehend; Dokumentation + Preflight)
+Datum: 2026-11-29
+Branch / HEAD: feature/ep15-causal-pattern-impl-81828 / e8e001eaad19c01b7c7a9ee2b6d7eeb5b3d3e559
+
+## EP15 Dokumentation und Preflight
+
+- Endmarkierung geprueft: ENDE-EP15-DP-81837.
+- Preflight-Basis: `e8e001eaad19c01b7c7a9ee2b6d7eeb5b3d3e559`.
+- Preflight-Head: `e8e001eaad19c01b7c7a9ee2b6d7eeb5b3d3e559`.
+- EP14 ist offiziell abgeschlossen.
+- EP15 ist technisch und visuell akzeptiert.
+- EP15 Abnahme: 600 Tests, 92.24% Coverage, 6/6 Gates PASS, 5/5 Praxistests PASS.
+- Defekt-/Governance-Abschluss: DEF-EP15-001 bis DEF-EP15-006 und GOV-EP15-001.
+- Kausalitaetsnachweis: Kontext-/Prefix-Kausalitaet produktiv bestaetigt; Confirmed-at-Korrektur von 08:05 UTC auf 11:30 UTC.
+- Geometrische Regeln laut Review unveraendert.
+- Support/Resistance bleibt nicht kausal.
+- RMDV bleibt ohne echte Marktdatenvalidierung.
+- Prefix-Performance-Optimierung fuer EP17 vorgemerkt.
+- Roadmap V3.0 unveraendert.
+
+### Preflight-Umfang und Integritaet
+
+- Index-Status: leer.
+- 13 Hashes gegen 81813: 13/13 match.
+- Praxisdatei geprueft: `engineering/testdata/EP15_Praxistest.csv`.
+- Praxisdatei SHA256: `baf0e4cad43e9a3a78a222a8ca3e351aa23df14b2fafa935e81d897eb97d32a4` (match).
+
+Gepruefte 8 Code-/Testpfade aus 81831:
+- `src/elliottwaver/application/analysis.py`
+- `src/elliottwaver/application/chart_contract.py`
+- `src/elliottwaver/domain/patterns/candlestick_patterns.py`
+- `src/elliottwaver/interfaces/desktop_tk.py`
+- `tests/unit/application/test_analysis.py`
+- `tests/unit/application/test_chart_contract.py`
+- `tests/unit/domain/patterns/test_candlestick_patterns.py`
+- `tests/unit/interfaces/test_desktop_tk.py`
+
+Gepruefte 4 Doku-Pfade:
+- `ELLIOTTWAVER_MASTER_CONTROL.md`
+- `docs/project/status/CURRENT_STATUS.md`
+- `docs/project/ROADMAP.md`
+- `engineering/HANDOVER.md`
+
+Preflight-Exclusions (keine Commit-Aufnahme):
+- beide Praxis-CSVs,
+- Altpfade,
+- bestehende Worktrees ausserhalb des 12-Pfade-Sets.
+
+### Diff-Check, Exit-Codes und Zeiten
+
+- `git diff --check`: PASS, Exit-Code 0.
+- Qualitaetslauf EP15 (bereits validiert): 6/6 Gates PASS, Exit-Code 0.
+- Produktive EP15-Verifikation (bereits validiert): PASS, Exit-Code 0.
+- EP15-DP Preflight Start: 2026-11-29T02:00:53.6912532+01:00.
+- EP15-DP Preflight Ende: 2026-11-29T02:00:53.9308110+01:00.
+
+---
+
 Paket: EP-DEF-14
 Status: TECHNISCH UND VISUELL AKZEPTIERT (Dokumentation + Preflight synchronisiert)
 Datum: 2026-11-29

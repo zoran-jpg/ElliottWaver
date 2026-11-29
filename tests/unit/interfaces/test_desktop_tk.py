@@ -277,7 +277,9 @@ def test_format_analysis_overview_shows_mode_and_effective_as_of_and_scope_hint(
     assert "Analysemodus: Kausal" in overview
     assert "Angefragtes as_of (UTC): 2026-07-21T07:00:00Z" in overview
     assert "Effektives as_of (UTC): 2026-07-21T07:00:00Z" in overview
-    assert "Candlestick-Patterns und Support/Resistance-Zonen" in overview
+    assert "Candlestick-Patterns zeigen je nach Verfugbarkeit" in overview
+    assert "confirmed/pending/unknown" in overview
+    assert "Support/Resistance-Zonen bleiben explizit geometrisch" in overview
 
 
 def test_format_analysis_overview_marks_unknown_effective_as_of_when_missing() -> None:

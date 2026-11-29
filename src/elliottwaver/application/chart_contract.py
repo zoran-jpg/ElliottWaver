@@ -258,7 +258,20 @@ def _map_candlestick_patterns(
     *,
     timeframe_result: TimeframeAnalysisResult,
 ) -> tuple[ChartCandlestickPattern, ...]:
-    patterns = detect_candlestick_patterns(candles=timeframe_result.candles)
+    as_of = timeframe_result.effective_as_of
+    if as_of is None:
+        patterns = detect_candlestick_patterns(candles=timeframe_result.candles)
+    else:
+        temporal_semantics_by_opened_at = {
+            record.candle.opened_at: record.temporal_semantics
+            for record in timeframe_result.temporal_records
+        }
+        patterns = detect_candlestick_patterns(
+            candles=timeframe_result.candles,
+            temporal_semantics_by_opened_at=temporal_semantics_by_opened_at,
+            as_of=as_of,
+            confirmation_time_lower_bound=timeframe_result.pattern_confirmation_lower_bound,
+        )
     return tuple(
         ChartCandlestickPattern(
             pattern_id=pattern.pattern_id,

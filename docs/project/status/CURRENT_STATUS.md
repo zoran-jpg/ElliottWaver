@@ -19,6 +19,23 @@ Historical measurements and superseded states belong to `METRICS.md` and `engine
 
 ## Latest verified quality snapshot
 
+### 2026-11-29 (EP15 documentation and preflight closure)
+
+- Preflight baseline/head: `e8e001eaad19c01b7c7a9ee2b6d7eeb5b3d3e559`.
+- EP14: officially completed.
+- EP15: technically and visually accepted.
+- EP15 git integration/merge: pending.
+- EP15 quality evidence: 600 tests passed, 92.24% coverage, 6/6 gates PASS, 5/5 practical tests PASS.
+- Defect/governance closure set: DEF-EP15-001 to DEF-EP15-006 and GOV-EP15-001.
+- Productive causal proof retained: context/prefix causality and confirmed-at correction from 08:05 UTC to 11:30 UTC.
+- Geometric rule set retained unchanged per review.
+- Support/resistance status retained: not causality-constrained.
+- RMDV status retained: no real market-data validation claimed.
+- EP17 note: prefix performance optimization is queued as follow-up.
+- Roadmap V3.0 remains unchanged.
+- Preflight integrity checks: git index empty, 13/13 hash checks against 81813 matched.
+- EP15 practice test data check: `engineering/testdata/EP15_Praxistest.csv` SHA256 matched `baf0e4cad43e9a3a78a222a8ca3e351aa23df14b2fafa935e81d897eb97d32a4`.
+
 ### 2026-11-29 (EP-DEF-14 documentation and preflight closure)
 
 - Preflight baseline: `890163e699a8a09d23ff001a971928831cadc1e5`

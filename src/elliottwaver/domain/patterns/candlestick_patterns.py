@@ -133,12 +133,18 @@ class CandlestickPatternEngine:
         candles: tuple[Candle, ...],
         temporal_semantics_by_opened_at: dict[datetime, CandleTemporalSemantics] | None = None,
         as_of: datetime | None = None,
+        confirmation_time_lower_bound: datetime | None = None,
     ) -> tuple[CandlestickPattern, ...]:
         if not candles:
             return ()
 
         if as_of is not None:
             _validate_utc_datetime(as_of, "as_of")
+        if confirmation_time_lower_bound is not None:
+            _validate_utc_datetime(
+                confirmation_time_lower_bound,
+                "confirmation_time_lower_bound",
+            )
 
         ordered = tuple(sorted(candles, key=lambda candle: candle.opened_at))
         self._validate_candles(ordered)
@@ -154,6 +160,7 @@ class CandlestickPatternEngine:
                     geometries,
                     temporal_semantics_by_opened_at,
                     as_of,
+                    confirmation_time_lower_bound,
                 )
             )
             patterns.extend(
@@ -163,6 +170,7 @@ class CandlestickPatternEngine:
                     geometries,
                     temporal_semantics_by_opened_at,
                     as_of,
+                    confirmation_time_lower_bound,
                 )
             )
             patterns.extend(
@@ -172,6 +180,7 @@ class CandlestickPatternEngine:
                     geometries,
                     temporal_semantics_by_opened_at,
                     as_of,
+                    confirmation_time_lower_bound,
                 )
             )
 
@@ -214,10 +223,11 @@ class CandlestickPatternEngine:
         geometries: tuple[CandleGeometry, ...],
         temporal_semantics_by_opened_at: dict[datetime, CandleTemporalSemantics] | None,
         as_of: datetime | None,
+        confirmation_time_lower_bound: datetime | None,
     ) -> tuple[CandlestickPattern, ...]:
         candle = candles[index]
         geometry = geometries[index]
-        context = self._context_before(index, candles)
+        context, context_candles = self._context_before(index, candles)
         results: list[CandlestickPattern] = []
 
         is_dragonfly = self._is_dragonfly_doji(geometry)
@@ -239,8 +249,11 @@ class CandlestickPatternEngine:
                         "dominant_lower_wick",
                         "minimal_upper_wick",
                     ),
+                    prefix_candles=candles[: index + 1],
+                    context_candles=context_candles,
                     temporal_semantics_by_opened_at=temporal_semantics_by_opened_at,
                     as_of=as_of,
+                    confirmation_time_lower_bound=confirmation_time_lower_bound,
                 )
             )
         if is_gravestone:
@@ -260,8 +273,11 @@ class CandlestickPatternEngine:
                         "dominant_upper_wick",
                         "minimal_lower_wick",
                     ),
+                    prefix_candles=candles[: index + 1],
+                    context_candles=context_candles,
                     temporal_semantics_by_opened_at=temporal_semantics_by_opened_at,
                     as_of=as_of,
+                    confirmation_time_lower_bound=confirmation_time_lower_bound,
                 )
             )
 
@@ -292,8 +308,11 @@ class CandlestickPatternEngine:
                         "small_upper_wick",
                         "body_near_upper_range",
                     ),
+                    prefix_candles=candles[: index + 1],
+                    context_candles=context_candles,
                     temporal_semantics_by_opened_at=temporal_semantics_by_opened_at,
                     as_of=as_of,
+                    confirmation_time_lower_bound=confirmation_time_lower_bound,
                 )
             )
 
@@ -320,8 +339,11 @@ class CandlestickPatternEngine:
                         "small_lower_wick",
                         "body_near_lower_range",
                     ),
+                    prefix_candles=candles[: index + 1],
+                    context_candles=context_candles,
                     temporal_semantics_by_opened_at=temporal_semantics_by_opened_at,
                     as_of=as_of,
+                    confirmation_time_lower_bound=confirmation_time_lower_bound,
                 )
             )
 
@@ -334,6 +356,7 @@ class CandlestickPatternEngine:
         geometries: tuple[CandleGeometry, ...],
         temporal_semantics_by_opened_at: dict[datetime, CandleTemporalSemantics] | None,
         as_of: datetime | None,
+        confirmation_time_lower_bound: datetime | None,
     ) -> tuple[CandlestickPattern, ...]:
         if index < 1:
             return ()
@@ -342,7 +365,7 @@ class CandlestickPatternEngine:
         current = candles[index]
         previous_geometry = geometries[index - 1]
         current_geometry = geometries[index]
-        context = self._context_before(index - 1, candles)
+        context, context_candles = self._context_before(index - 1, candles)
         results: list[CandlestickPattern] = []
 
         if self._is_bullish_engulfing(previous_geometry, current_geometry):
@@ -368,8 +391,11 @@ class CandlestickPatternEngine:
                         "second_body_engulfs_first_body",
                         "second_body_materially_larger",
                     ),
+                    prefix_candles=candles[: index + 1],
+                    context_candles=context_candles,
                     temporal_semantics_by_opened_at=temporal_semantics_by_opened_at,
                     as_of=as_of,
+                    confirmation_time_lower_bound=confirmation_time_lower_bound,
                 )
             )
 
@@ -396,8 +422,11 @@ class CandlestickPatternEngine:
                         "second_body_engulfs_first_body",
                         "second_body_materially_larger",
                     ),
+                    prefix_candles=candles[: index + 1],
+                    context_candles=context_candles,
                     temporal_semantics_by_opened_at=temporal_semantics_by_opened_at,
                     as_of=as_of,
+                    confirmation_time_lower_bound=confirmation_time_lower_bound,
                 )
             )
 
@@ -424,8 +453,11 @@ class CandlestickPatternEngine:
                         "both_show_lower_rejection",
                         "second_candle_rejects_lower_prices",
                     ),
+                    prefix_candles=candles[: index + 1],
+                    context_candles=context_candles,
                     temporal_semantics_by_opened_at=temporal_semantics_by_opened_at,
                     as_of=as_of,
+                    confirmation_time_lower_bound=confirmation_time_lower_bound,
                 )
             )
 
@@ -452,8 +484,11 @@ class CandlestickPatternEngine:
                         "both_show_upper_rejection",
                         "second_candle_rejects_higher_prices",
                     ),
+                    prefix_candles=candles[: index + 1],
+                    context_candles=context_candles,
                     temporal_semantics_by_opened_at=temporal_semantics_by_opened_at,
                     as_of=as_of,
+                    confirmation_time_lower_bound=confirmation_time_lower_bound,
                 )
             )
 
@@ -466,6 +501,7 @@ class CandlestickPatternEngine:
         geometries: tuple[CandleGeometry, ...],
         temporal_semantics_by_opened_at: dict[datetime, CandleTemporalSemantics] | None,
         as_of: datetime | None,
+        confirmation_time_lower_bound: datetime | None,
     ) -> tuple[CandlestickPattern, ...]:
         if index < _FOUR_CANDLE_PATTERN_OFFSET:
             return ()
@@ -477,7 +513,7 @@ class CandlestickPatternEngine:
             geometries[index - 1],
             geometries[index],
         )
-        context = self._context_before(index - 3, candles)
+        context, context_candles = self._context_before(index - 3, candles)
 
         combined_low = min(g1.body_bottom, g2.body_bottom, g3.body_bottom)
         combined_high = max(g1.body_top, g2.body_top, g3.body_top)
@@ -508,8 +544,11 @@ class CandlestickPatternEngine:
                         "three_bearish_sequence",
                         "bullish_strike_engulfs_prior_body_range",
                     ),
+                    prefix_candles=candles[: index + 1],
+                    context_candles=context_candles,
                     temporal_semantics_by_opened_at=temporal_semantics_by_opened_at,
                     as_of=as_of,
+                    confirmation_time_lower_bound=confirmation_time_lower_bound,
                 )
             )
 
@@ -538,8 +577,11 @@ class CandlestickPatternEngine:
                         "three_bullish_sequence",
                         "bearish_strike_engulfs_prior_body_range",
                     ),
+                    prefix_candles=candles[: index + 1],
+                    context_candles=context_candles,
                     temporal_semantics_by_opened_at=temporal_semantics_by_opened_at,
                     as_of=as_of,
+                    confirmation_time_lower_bound=confirmation_time_lower_bound,
                 )
             )
 
@@ -549,21 +591,21 @@ class CandlestickPatternEngine:
         self,
         first_pattern_index: int,
         candles: tuple[Candle, ...],
-    ) -> CandlestickPatternContext:
+    ) -> tuple[CandlestickPatternContext, tuple[Candle, ...]]:
         start = first_pattern_index - self._config.context_window_size
         if start < 0:
-            return CandlestickPatternContext.UNKNOWN
+            return CandlestickPatternContext.UNKNOWN, ()
 
         window = candles[start:first_pattern_index]
         if len(window) < self._config.context_window_size:
-            return CandlestickPatternContext.UNKNOWN
+            return CandlestickPatternContext.UNKNOWN, ()
 
         net_change = window[-1].close.value - window[0].open.value
         if net_change > _ZERO:
-            return CandlestickPatternContext.UPTREND
+            return CandlestickPatternContext.UPTREND, window
         if net_change < _ZERO:
-            return CandlestickPatternContext.DOWNTREND
-        return CandlestickPatternContext.NEUTRAL
+            return CandlestickPatternContext.DOWNTREND, window
+        return CandlestickPatternContext.NEUTRAL, window
 
     def _is_bullish_engulfing(
         self,
@@ -708,15 +750,21 @@ class CandlestickPatternEngine:
         opposite_wick_share: Decimal,
         geometric_score: Decimal,
         reasons: tuple[str, ...],
+        prefix_candles: tuple[Candle, ...],
+        context_candles: tuple[Candle, ...],
         temporal_semantics_by_opened_at: dict[datetime, CandleTemporalSemantics] | None,
         as_of: datetime | None,
+        confirmation_time_lower_bound: datetime | None,
     ) -> CandlestickPattern:
         started_at = candles[0].opened_at
         ended_at = candles[-1].opened_at
         confirmed_at, confirmation_status = self._resolve_confirmation(
             candles=candles,
+            prefix_candles=prefix_candles,
+            context_candles=context_candles,
             temporal_semantics_by_opened_at=temporal_semantics_by_opened_at,
             as_of=as_of,
+            confirmation_time_lower_bound=confirmation_time_lower_bound,
         )
         pattern_id = (
             f"{pattern_type.value}:{started_at.isoformat()}:{ended_at.isoformat()}:"
@@ -744,15 +792,27 @@ class CandlestickPatternEngine:
         self,
         *,
         candles: tuple[Candle, ...],
+        prefix_candles: tuple[Candle, ...],
+        context_candles: tuple[Candle, ...],
         temporal_semantics_by_opened_at: dict[datetime, CandleTemporalSemantics] | None,
         as_of: datetime | None,
+        confirmation_time_lower_bound: datetime | None,
     ) -> tuple[datetime | None, ConfirmationTimestampStatus]:
         confirmed_at: datetime | None = None
 
         if temporal_semantics_by_opened_at is None:
             return confirmed_at, ConfirmationTimestampStatus.UNKNOWN
 
-        semantics = [temporal_semantics_by_opened_at.get(candle.opened_at) for candle in candles]
+        if confirmation_time_lower_bound is not None:
+            _validate_utc_datetime(
+                confirmation_time_lower_bound,
+                "confirmation_time_lower_bound",
+            )
+
+        required_candles = _deduplicate_candles((*prefix_candles, *context_candles, *candles))
+        semantics = [
+            temporal_semantics_by_opened_at.get(candle.opened_at) for candle in required_candles
+        ]
         if any(item is None for item in semantics):
             return confirmed_at, ConfirmationTimestampStatus.UNKNOWN
 
@@ -768,6 +828,16 @@ class CandlestickPatternEngine:
         required_confirmation_time = max(
             item.available_at for item in typed_semantics if item.available_at is not None
         )
+
+        if (
+            confirmation_time_lower_bound is not None
+            and required_confirmation_time < confirmation_time_lower_bound
+        ):
+            required_confirmation_time = confirmation_time_lower_bound
+
+        if as_of is not None and required_confirmation_time > as_of:
+            return confirmed_at, ConfirmationTimestampStatus.PENDING
+
         return required_confirmation_time, ConfirmationTimestampStatus.CONFIRMED
 
 
@@ -777,11 +847,13 @@ def detect_candlestick_patterns(
     config: CandlestickPatternConfig | None = None,
     temporal_semantics_by_opened_at: dict[datetime, CandleTemporalSemantics] | None = None,
     as_of: datetime | None = None,
+    confirmation_time_lower_bound: datetime | None = None,
 ) -> tuple[CandlestickPattern, ...]:
     return CandlestickPatternEngine(config=config).detect_with_temporal_semantics(
         candles=candles,
         temporal_semantics_by_opened_at=temporal_semantics_by_opened_at,
         as_of=as_of,
+        confirmation_time_lower_bound=confirmation_time_lower_bound,
     )
 
 
@@ -791,13 +863,26 @@ def detect_candlestick_patterns_with_temporal_confirmation(
     temporal_semantics_by_opened_at: dict[datetime, CandleTemporalSemantics],
     as_of: datetime,
     config: CandlestickPatternConfig | None = None,
+    confirmation_time_lower_bound: datetime | None = None,
 ) -> tuple[CandlestickPattern, ...]:
     return detect_candlestick_patterns(
         candles=candles,
         config=config,
         temporal_semantics_by_opened_at=temporal_semantics_by_opened_at,
         as_of=as_of,
+        confirmation_time_lower_bound=confirmation_time_lower_bound,
     )
+
+
+def _deduplicate_candles(candles: tuple[Candle, ...]) -> tuple[Candle, ...]:
+    ordered_unique: list[Candle] = []
+    seen_opened_at: set[datetime] = set()
+    for candle in candles:
+        if candle.opened_at in seen_opened_at:
+            continue
+        seen_opened_at.add(candle.opened_at)
+        ordered_unique.append(candle)
+    return tuple(ordered_unique)
 
 
 def _validate_utc_datetime(value: datetime, field_name: str) -> None:
