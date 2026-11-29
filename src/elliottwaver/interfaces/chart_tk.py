@@ -404,6 +404,7 @@ class CandlestickChartView(ttk.Frame):
             fibonacci_projections=()
             if self._contract is None
             else self._contract.fibonacci_projections,
+            effective_as_of=None if timeframe_data is None else timeframe_data.effective_as_of,
         )
 
         self._draw_axes(width=width, height=height)
@@ -707,6 +708,7 @@ def build_chart_render_model(
     max_visible_support_zones: int = _DEFAULT_VISIBLE_SUPPORT_ZONES,
     max_visible_resistance_zones: int = _DEFAULT_VISIBLE_RESISTANCE_ZONES,
     show_support_resistance_labels: bool = _SHOW_ZONE_LABELS_DEFAULT,
+    effective_as_of: datetime | None = None,
 ) -> ChartRenderModel:
     """Create a deterministic render model for the provided viewport."""
 
@@ -773,6 +775,7 @@ def build_chart_render_model(
             candles=visible,
             max_visible_support_zones=max_visible_support_zones,
             max_visible_resistance_zones=max_visible_resistance_zones,
+            effective_as_of=effective_as_of,
         ),
         map_price=map_price,
         min_price=min_price,
@@ -1041,14 +1044,29 @@ def _select_visible_support_resistance_zones(
     candles: tuple[ChartCandle, ...],
     max_visible_support_zones: int,
     max_visible_resistance_zones: int,
+    effective_as_of: datetime | None,
 ) -> tuple[ChartSupportResistanceZone, ...]:
     if not support_resistance_zones or not candles:
         return ()
 
-    as_of_timestamp = candles[-1].opened_at
-    reference_price = candles[-1].close_price
+    causal_mode = effective_as_of is not None
+    as_of_timestamp = effective_as_of if effective_as_of is not None else candles[-1].opened_at
+    reference_price = _resolve_reference_price(
+        candles=candles,
+        as_of_timestamp=as_of_timestamp,
+        causal_mode=causal_mode,
+    )
+    if reference_price is None:
+        return ()
+
     available = tuple(
-        zone for zone in support_resistance_zones if zone.last_timestamp <= as_of_timestamp
+        zone
+        for zone in support_resistance_zones
+        if (
+            (zone_available_at := _zone_visibility_timestamp(zone=zone, causal_mode=causal_mode))
+            is not None
+            and zone_available_at <= as_of_timestamp
+        )
     )
 
     supports = _top_relevant_zones(
@@ -1077,7 +1095,7 @@ def _top_relevant_zones(
     for zone in zones:
         midpoint = (zone.lower_price + zone.upper_price) / Decimal("2")
         distance = abs(reference_price - midpoint)
-        recency = as_of_timestamp - zone.last_timestamp
+        recency = as_of_timestamp - _zone_available_at(zone)
         if recency < timedelta(0):
             continue
 
@@ -1098,7 +1116,7 @@ def _top_relevant_zones(
         key=lambda item: (
             -item.total_score,
             -item.zone.touch_count,
-            -item.zone.last_timestamp.timestamp(),
+            -_zone_available_at(item.zone).timestamp(),
             abs(
                 float(
                     ((item.zone.lower_price + item.zone.upper_price) / Decimal("2"))
@@ -1115,6 +1133,35 @@ def _top_relevant_zones(
 
 def _resolve_zone_limit(requested_limit: int) -> int:
     return min(max(0, requested_limit), _MAX_VISIBLE_ZONE_LIMIT)
+
+
+def _resolve_reference_price(
+    *,
+    candles: tuple[ChartCandle, ...],
+    as_of_timestamp: datetime,
+    causal_mode: bool,
+) -> Decimal | None:
+    if not causal_mode:
+        return candles[-1].close_price
+
+    visible_candidates = tuple(candle for candle in candles if candle.opened_at <= as_of_timestamp)
+    if not visible_candidates:
+        return None
+    return visible_candidates[-1].close_price
+
+
+def _zone_visibility_timestamp(
+    *,
+    zone: ChartSupportResistanceZone,
+    causal_mode: bool,
+) -> datetime | None:
+    if causal_mode:
+        return zone.available_at
+    return _zone_available_at(zone)
+
+
+def _zone_available_at(zone: ChartSupportResistanceZone) -> datetime:
+    return zone.available_at if zone.available_at is not None else zone.last_timestamp
 
 
 def _filter_visually_distinct_primitives(

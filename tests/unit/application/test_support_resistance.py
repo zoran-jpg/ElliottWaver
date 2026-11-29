@@ -1,7 +1,9 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+
+import pytest
 
 from elliottwaver.application.support_resistance import (
     DEFAULT_MAX_ZONE_WIDTH_RATIO,
@@ -9,8 +11,16 @@ from elliottwaver.application.support_resistance import (
 )
 from elliottwaver.core.market import Symbol
 from elliottwaver.core.market import Timeframe as MarketTimeframe
+from elliottwaver.core.shared.errors import DomainError
 from elliottwaver.core.shared.identifiers import EntityId
-from elliottwaver.domain.market import Candle, Pivot, PivotType, Price, Swing
+from elliottwaver.domain.market import (
+    Candle,
+    CandleTemporalSemantics,
+    Pivot,
+    PivotType,
+    Price,
+    Swing,
+)
 
 _SYMBOL = Symbol("EURUSD")
 _TIMEFRAME = MarketTimeframe.ONE_HOUR
@@ -176,3 +186,309 @@ def test_derive_support_resistance_zones_stops_transitive_merge_when_width_cap_e
 
     supports = [zone for zone in zones if zone.zone_type == "support"]
     assert len(supports) >= 2
+
+
+def test_derive_support_resistance_zones_sets_available_at_from_causal_selection() -> None:
+    candles = (
+        _candle(hour=0, open_price="100", high="108", low="95", close="104"),
+        _candle(hour=1, open_price="105", high="112", low="103", close="110"),
+    )
+    low = Pivot(
+        id=EntityId.parse("12345678-1234-5678-1234-567899999917"),
+        symbol=_SYMBOL,
+        timeframe=_TIMEFRAME,
+        timestamp=datetime(2026, 7, 21, 0, 0, tzinfo=UTC),
+        price=Price.parse("95"),
+        pivot_type=PivotType.LOW,
+        confirmed_at=datetime(2026, 7, 21, 1, 5, tzinfo=UTC),
+    )
+    high = Pivot(
+        id=EntityId.parse("12345678-1234-5678-1234-567899999918"),
+        symbol=_SYMBOL,
+        timeframe=_TIMEFRAME,
+        timestamp=datetime(2026, 7, 21, 1, 0, tzinfo=UTC),
+        price=Price.parse("112"),
+        pivot_type=PivotType.HIGH,
+        confirmed_at=datetime(2026, 7, 21, 2, 7, tzinfo=UTC),
+    )
+    swing_confirmed_at = datetime(2026, 7, 21, 2, 15, tzinfo=UTC)
+    swings = (
+        Swing(
+            id=EntityId.parse("12345678-1234-5678-1234-567899999817"),
+            start_pivot=low,
+            end_pivot=high,
+            confirmed_at=swing_confirmed_at,
+        ),
+    )
+    semantics = {
+        candles[0].opened_at: CandleTemporalSemantics(
+            opened_at=candles[0].opened_at,
+            closed_at=datetime(2026, 7, 21, 1, 0, tzinfo=UTC),
+            available_at=datetime(2026, 7, 21, 1, 5, tzinfo=UTC),
+            is_closed=True,
+        ),
+        candles[1].opened_at: CandleTemporalSemantics(
+            opened_at=candles[1].opened_at,
+            closed_at=datetime(2026, 7, 21, 2, 0, tzinfo=UTC),
+            available_at=datetime(2026, 7, 21, 2, 7, tzinfo=UTC),
+            is_closed=True,
+        ),
+    }
+
+    zones = derive_support_resistance_zones(
+        candles=candles,
+        swings=swings,
+        temporal_semantics_by_opened_at=semantics,
+        as_of=datetime(2026, 7, 21, 3, 0, tzinfo=UTC),
+    )
+
+    assert len(zones) == 2
+    assert zones[0].available_at == swing_confirmed_at
+    assert zones[1].available_at == swing_confirmed_at
+
+
+def test_derive_support_resistance_zones_applies_prefix_lower_bound_to_available_at() -> None:
+    candles = (
+        _candle(hour=0, open_price="100", high="108", low="95", close="104"),
+        _candle(hour=1, open_price="105", high="112", low="103", close="110"),
+    )
+    low = Pivot(
+        id=EntityId.parse("12345678-1234-5678-1234-567899999919"),
+        symbol=_SYMBOL,
+        timeframe=_TIMEFRAME,
+        timestamp=datetime(2026, 7, 21, 0, 0, tzinfo=UTC),
+        price=Price.parse("95"),
+        pivot_type=PivotType.LOW,
+        confirmed_at=datetime(2026, 7, 21, 1, 5, tzinfo=UTC),
+    )
+    high = Pivot(
+        id=EntityId.parse("12345678-1234-5678-1234-567899999920"),
+        symbol=_SYMBOL,
+        timeframe=_TIMEFRAME,
+        timestamp=datetime(2026, 7, 21, 1, 0, tzinfo=UTC),
+        price=Price.parse("112"),
+        pivot_type=PivotType.HIGH,
+        confirmed_at=datetime(2026, 7, 21, 2, 7, tzinfo=UTC),
+    )
+    swings = (
+        Swing(
+            id=EntityId.parse("12345678-1234-5678-1234-567899999818"),
+            start_pivot=low,
+            end_pivot=high,
+            confirmed_at=datetime(2026, 7, 21, 2, 10, tzinfo=UTC),
+        ),
+    )
+    lower_bound = datetime(2026, 7, 21, 2, 30, tzinfo=UTC)
+
+    zones = derive_support_resistance_zones(
+        candles=candles,
+        swings=swings,
+        temporal_semantics_by_opened_at={
+            candle.opened_at: CandleTemporalSemantics(
+                opened_at=candle.opened_at,
+                closed_at=candle.opened_at + timedelta(hours=1),
+                available_at=candle.opened_at + timedelta(hours=1, minutes=5),
+                is_closed=True,
+            )
+            for candle in candles
+        },
+        as_of=datetime(2026, 7, 21, 3, 0, tzinfo=UTC),
+        prefix_available_at_lower_bound=lower_bound,
+    )
+
+    assert all(zone.available_at == lower_bound for zone in zones)
+
+
+def test_derive_support_resistance_zones_requires_as_of_for_temporal_semantics() -> None:
+    candles = (
+        _candle(hour=0, open_price="100", high="108", low="95", close="104"),
+        _candle(hour=1, open_price="105", high="112", low="103", close="110"),
+    )
+    low = _pivot(suffix=21, hour=0, price="95", pivot_type=PivotType.LOW)
+    high = _pivot(suffix=22, hour=1, price="112", pivot_type=PivotType.HIGH)
+    swings = (_swing(suffix=11, start=low, end=high),)
+
+    with pytest.raises(DomainError, match="as_of is required"):
+        _ = derive_support_resistance_zones(
+            candles=candles,
+            swings=swings,
+            temporal_semantics_by_opened_at={
+                candle.opened_at: CandleTemporalSemantics(opened_at=candle.opened_at)
+                for candle in candles
+            },
+            as_of=None,
+        )
+
+
+def test_derive_support_resistance_zones_keeps_earliest_available_at_for_reused_pivot() -> None:
+    candles = (
+        _candle(hour=0, open_price="100", high="108", low="95", close="104"),
+        _candle(hour=1, open_price="105", high="112", low="103", close="110"),
+        _candle(hour=2, open_price="104", high="109", low="99", close="102"),
+    )
+    low_0 = Pivot(
+        id=EntityId.parse("12345678-1234-5678-1234-567899999931"),
+        symbol=_SYMBOL,
+        timeframe=_TIMEFRAME,
+        timestamp=datetime(2026, 7, 21, 0, 0, tzinfo=UTC),
+        price=Price.parse("95"),
+        pivot_type=PivotType.LOW,
+        confirmed_at=datetime(2026, 7, 21, 1, 5, tzinfo=UTC),
+    )
+    shared_high = Pivot(
+        id=EntityId.parse("12345678-1234-5678-1234-567899999932"),
+        symbol=_SYMBOL,
+        timeframe=_TIMEFRAME,
+        timestamp=datetime(2026, 7, 21, 1, 0, tzinfo=UTC),
+        price=Price.parse("112"),
+        pivot_type=PivotType.HIGH,
+        confirmed_at=datetime(2026, 7, 21, 2, 7, tzinfo=UTC),
+    )
+    low_2 = Pivot(
+        id=EntityId.parse("12345678-1234-5678-1234-567899999933"),
+        symbol=_SYMBOL,
+        timeframe=_TIMEFRAME,
+        timestamp=datetime(2026, 7, 21, 2, 0, tzinfo=UTC),
+        price=Price.parse("99"),
+        pivot_type=PivotType.LOW,
+        confirmed_at=datetime(2026, 7, 21, 3, 7, tzinfo=UTC),
+    )
+    swings = (
+        Swing(
+            id=EntityId.parse("12345678-1234-5678-1234-567899999834"),
+            start_pivot=low_0,
+            end_pivot=shared_high,
+            confirmed_at=datetime(2026, 7, 21, 4, 0, tzinfo=UTC),
+        ),
+        Swing(
+            id=EntityId.parse("12345678-1234-5678-1234-567899999835"),
+            start_pivot=shared_high,
+            end_pivot=low_2,
+            confirmed_at=datetime(2026, 7, 21, 3, 30, tzinfo=UTC),
+        ),
+    )
+
+    zones = derive_support_resistance_zones(
+        candles=candles,
+        swings=swings,
+        as_of=datetime(2026, 7, 21, 5, 0, tzinfo=UTC),
+    )
+
+    resistance = next(zone for zone in zones if zone.zone_type == "resistance")
+    assert resistance.touch_count == 1
+    assert resistance.pivot_ids == (str(shared_high.id),)
+    assert resistance.available_at == datetime(2026, 7, 21, 3, 30, tzinfo=UTC)
+
+
+def test_derive_support_resistance_zones_keeps_unknown_available_at_without_backdating() -> None:
+    candles = (
+        _candle(hour=0, open_price="100", high="108", low="95", close="104"),
+        _candle(hour=1, open_price="105", high="112", low="103", close="110"),
+    )
+    low = _pivot(suffix=34, hour=0, price="95", pivot_type=PivotType.LOW)
+    high = _pivot(suffix=35, hour=1, price="112", pivot_type=PivotType.HIGH)
+    swings = (
+        Swing(
+            id=EntityId.parse("12345678-1234-5678-1234-567899999836"),
+            start_pivot=low,
+            end_pivot=high,
+            confirmed_at=None,
+        ),
+    )
+
+    zones = derive_support_resistance_zones(
+        candles=candles,
+        swings=swings,
+        temporal_semantics_by_opened_at={
+            candle.opened_at: CandleTemporalSemantics(opened_at=candle.opened_at)
+            for candle in candles
+        },
+        as_of=datetime(2026, 7, 21, 3, 0, tzinfo=UTC),
+    )
+
+    assert len(zones) == 2
+    assert all(zone.available_at is None for zone in zones)
+
+
+def test_derive_support_resistance_zones_excludes_future_pivots_in_causal_mode() -> None:
+    candles = (
+        _candle(hour=0, open_price="100", high="108", low="95", close="104"),
+        _candle(hour=1, open_price="105", high="112", low="103", close="110"),
+        _candle(hour=2, open_price="104", high="109", low="99", close="102"),
+    )
+    low = _pivot(suffix=36, hour=0, price="95", pivot_type=PivotType.LOW)
+    high_future = _pivot(suffix=37, hour=2, price="109", pivot_type=PivotType.HIGH)
+    swings = (_swing(suffix=12, start=low, end=high_future),)
+
+    zones = derive_support_resistance_zones(
+        candles=candles,
+        swings=swings,
+        as_of=datetime(2026, 7, 21, 1, 30, tzinfo=UTC),
+    )
+
+    assert len(zones) == 1
+    assert zones[0].zone_type == "support"
+    assert zones[0].pivot_ids == (str(low.id),)
+
+
+def test_derive_support_resistance_zones_merge_sets_ids_touches_bounds_and_latest_time() -> None:
+    candles = (
+        _candle(hour=0, open_price="100", high="108", low="95", close="104"),
+        _candle(hour=1, open_price="103", high="110", low="96", close="106"),
+        _candle(hour=2, open_price="103", high="109", low="96", close="104"),
+    )
+    low_a = Pivot(
+        id=EntityId.parse("12345678-1234-5678-1234-567899999938"),
+        symbol=_SYMBOL,
+        timeframe=_TIMEFRAME,
+        timestamp=datetime(2026, 7, 21, 0, 0, tzinfo=UTC),
+        price=Price.parse("95"),
+        pivot_type=PivotType.LOW,
+        confirmed_at=datetime(2026, 7, 21, 1, 5, tzinfo=UTC),
+    )
+    low_b = Pivot(
+        id=EntityId.parse("12345678-1234-5678-1234-567899999939"),
+        symbol=_SYMBOL,
+        timeframe=_TIMEFRAME,
+        timestamp=datetime(2026, 7, 21, 2, 0, tzinfo=UTC),
+        price=Price.parse("96"),
+        pivot_type=PivotType.LOW,
+        confirmed_at=datetime(2026, 7, 21, 3, 7, tzinfo=UTC),
+    )
+    high = Pivot(
+        id=EntityId.parse("12345678-1234-5678-1234-567899999940"),
+        symbol=_SYMBOL,
+        timeframe=_TIMEFRAME,
+        timestamp=datetime(2026, 7, 21, 1, 0, tzinfo=UTC),
+        price=Price.parse("110"),
+        pivot_type=PivotType.HIGH,
+        confirmed_at=datetime(2026, 7, 21, 2, 7, tzinfo=UTC),
+    )
+    swings = (
+        Swing(
+            id=EntityId.parse("12345678-1234-5678-1234-567899999841"),
+            start_pivot=low_a,
+            end_pivot=high,
+            confirmed_at=datetime(2026, 7, 21, 2, 30, tzinfo=UTC),
+        ),
+        Swing(
+            id=EntityId.parse("12345678-1234-5678-1234-567899999842"),
+            start_pivot=high,
+            end_pivot=low_b,
+            confirmed_at=datetime(2026, 7, 21, 3, 30, tzinfo=UTC),
+        ),
+    )
+
+    zones = derive_support_resistance_zones(
+        candles=candles,
+        swings=swings,
+        max_zone_width_ratio=Decimal("0.20"),
+        as_of=datetime(2026, 7, 21, 3, 0, tzinfo=UTC),
+    )
+
+    support = next(zone for zone in zones if zone.zone_type == "support")
+    assert support.lower_price == Decimal("95")
+    assert support.upper_price == Decimal("103")
+    assert support.touch_count == 2
+    assert support.pivot_ids == tuple(sorted((str(low_a.id), str(low_b.id))))
+    assert support.available_at == datetime(2026, 7, 21, 3, 30, tzinfo=UTC)

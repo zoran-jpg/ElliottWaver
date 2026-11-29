@@ -1,29 +1,30 @@
 ELLIOTTWAVER — MASTER CONTROL
 Version: 1.0
 Erstellt: 2026-11-20
-Status: Steuerungsgrundlage; DEF-GOV-001 abgeschlossen, EP-DEF-14 offiziell abgeschlossen, EP15 technisch und visuell akzeptiert (Git-Integration ausstehend)
+Status: Steuerungsgrundlage; DEF-GOV-001 abgeschlossen, EP-DEF-14 offiziell abgeschlossen, EP15 offiziell abgeschlossen, EP16 technisch akzeptiert (visuelle Endabnahme und Git-Integration ausstehend)
 Gültigkeit: Verbindlicher Arbeitsauftrag für GitHub Copilot im ElliottWaver-Repository.
 Hinweis: Historische Implementierungs- und Testergebnisse sind Berichte, keine aktuelle Repository-Verifikation.
 0. Schnellstart für Copilot
 Rolle: Senior Implementation Engineer. Lies diese Datei vollständig, prüfe die bestehenden Repository-Regeln (insbesondere .github/copilot-instructions.md) und befolge die strengere Sicherheitsregel bei Konflikten. Arbeite nur am ausdrücklich freigegebenen Paket.
 
-Aktuell freigegeben: EP15-DP — Documentation and Preflight.
-Vorheriges Paket: EP15-PV — Final Productive Verification.
+Aktuell freigegeben: EP16-DP — Documentation and Final Preflight.
+Vorheriges Paket: EP16-FIC — Final Integrity Completion.
 Startbedingung: Implementierungsfreigabe liegt vor; Git-Schreiboperationen bleiben separat genehmigungspflichtig.
 
 Nach jedem Paket: Prüfergebnisse in engineering/HANDOVER.md dokumentieren, Änderungen und offene Risiken offenlegen, dann STOPP. Keine Folgepakete oder Commits ohne gesonderte Freigabe.
 
-Aktualisierung 2026-11-29 (EP15-DP Abschlussstand):
+Aktualisierung 2026-11-29 (EP16-DP Abschlussstand):
 - EP14 ist offiziell abgeschlossen.
-- EP15 ist technisch und visuell akzeptiert.
-- EP15 Merge/Git-Integration ist ausstehend.
-- Nachgewiesener Qualitätsstand EP15: 600 Tests, 92.24% Coverage, 6/6 Gates PASS, 5/5 Praxistests PASS.
-- Defekt- und Governance-Abschluss EP15: DEF-EP15-001 bis DEF-EP15-006 sowie GOV-EP15-001 geschlossen.
-- Kontext-/Prefix-Kausalität ist produktiv belegt; Confirmed-at-Korrektur fuer dragonfly_doji wurde von 08:05 UTC auf 11:30 UTC korrigiert.
-- Geometrische Regeln sind laut Review unveraendert.
-- Support/Resistance bleibt weiterhin nicht kausal.
+- EP15 ist offiziell abgeschlossen (Governance-/Dokumentationsabschluss erfolgt).
+- EP16 ist technisch akzeptiert.
+- EP16 visuelle Endabnahme und Git-Integration sind ausstehend.
+- Nachgewiesener Qualitätsstand EP16: 618 Tests, 92.22% Coverage, 6/6 Gates PASS.
+- Integritaetsstatus EP16: 13/13 Original-Sollhashes aus 81844 erneut MATCH.
+- CSV-Preflight: EP14/EP15 gegen 81838 MATCH; engineering/testdata/EP16_Merge_Praxistest.csv SHA256 MATCH (1da7a817fb1cd3d431ff97c8856e922aa9aad2f10c52d65ad7090dc7f445bea0).
+- Geometrische Regeln bleiben unveraendert; keine systemweite Kausalitaetsbehauptung.
+- Support/Resistance bleibt im Legacy-Scope geometrisch; kausale Sichtbarkeit/Verfuegbarkeit ist nur fuer den verifizierten EP16-Pfad nachgewiesen.
 - RMDV bleibt ohne echte Marktdatenvalidierung.
-- Prefix-Performance-Optimierung ist fuer EP17 vorzumerken.
+- Prefix-Performance-Optimierung bleibt als OPT-Folgepunkt fuer EP17 vorgemerkt.
 - Roadmap V3.0 bleibt unveraendert.
 
 Verbindliche Entwicklungsrichtlinien (OPT-81901/OPT-81902):

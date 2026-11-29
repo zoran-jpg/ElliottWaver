@@ -19,6 +19,26 @@ Historical measurements and superseded states belong to `METRICS.md` and `engine
 
 ## Latest verified quality snapshot
 
+### 2026-11-29 (EP16 documentation and final preflight closure)
+
+- Endmark verified: `ENDE-EP16-DP-81854`.
+- Branch/head at preflight: `feature/ep16-causal-sr-impl-81842` / `fd0cc4cc1e106f1f5fdf964ca8f386d1447574b0`.
+- Index status: empty.
+- EP15: officially completed (documentation/governance closure).
+- EP16: technically accepted.
+- EP16 visual end-acceptance and git integration: pending.
+- Accepted EP16 quality baseline retained: 618 tests passed, 92.22% coverage, 6/6 gates PASS.
+- Integrity recheck against original 81844 protected set: 13/13 MATCH.
+- CSV verification:
+  - `engineering/testdata/ep14_df_temporal_swing_e2e_100.csv` matches 81838 baseline.
+  - `engineering/testdata/EP15_Praxistest.csv` matches 81838 baseline.
+  - `engineering/testdata/EP16_Merge_Praxistest.csv` SHA256 matches expected `1da7a817fb1cd3d431ff97c8856e922aa9aad2f10c52d65ad7090dc7f445bea0`.
+  - `engineering/testdata/EP16_Praxistest.csv` hashed separately and excluded from the 81838 pair check.
+- Terminal failure review retained: last reproducible exit-code-1 root cause was missing `rg` in PowerShell PATH (command-not-found), not a product defect.
+- Merge proof status: deterministic merge-regression assertions for before/exact/after merge and fixed-as_of future-snapshot invariance are present and validated in tests.
+- Scope boundary retained: no system-wide causality claim is made; evidence is limited to the verified EP16 path and declared contracts.
+- Unfiltered working-tree diff remains constrained to the 10 approved code/test paths.
+
 ### 2026-11-29 (EP15 documentation and preflight closure)
 
 - Preflight baseline/head: `e8e001eaad19c01b7c7a9ee2b6d7eeb5b3d3e559`.

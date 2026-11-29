@@ -1,5 +1,112 @@
 # ElliottWaver - Engineering Handover
 
+Paket: EP16-DP
+Status: TECHNISCH AKZEPTIERT (visuelle Endabnahme und Git-Integration ausstehend)
+Datum: 2026-11-29
+Branch / HEAD: feature/ep16-causal-sr-impl-81842 / fd0cc4cc1e106f1f5fdf964ca8f386d1447574b0
+
+## EP16 Dokumentation und Final Preflight
+
+- Endmarkierung geprueft: ENDE-EP16-DP-81854.
+- EP15 ist offiziell abgeschlossen.
+- EP16 ist technisch akzeptiert.
+- EP16 visuelle Endabnahme und Git-Integration sind ausstehend.
+- Akzeptierte EP16-Qualitaetsbasis bleibt unveraendert: 618 Tests, 92.22% Coverage, 6/6 Gates PASS.
+
+### Integritaet und Hash-Nachweise
+
+- Original-Set aus 81844 erneut geprueft: 13/13 Soll/Ist/MATCH.
+- EP14-/EP15-CSV gegen 81838: MATCH/MATCH.
+- EP16 Merge CSV (Repository-Pfad):
+	- `engineering/testdata/EP16_Merge_Praxistest.csv`
+	- SHA256 `1da7a817fb1cd3d431ff97c8856e922aa9aad2f10c52d65ad7090dc7f445bea0` (MATCH).
+- EP16 CSV separat gehasht und ausgeschlossen:
+	- `engineering/testdata/EP16_Praxistest.csv`
+	- SHA256 `baf0e4cad43e9a3a78a222a8ca3e351aa23df14b2fafa935e81d897eb97d32a4`
+	- nur dokumentiert, nicht Teil des 81838-Doppelchecks.
+
+### TM01-TM10 Zuordnung und Assertions
+
+Zuordnung aus 81841/81844 fortgefuehrt und gegen aktuelle Assertions nachgewiesen:
+- TM01 Zeitmodell/available_at-Ableitung:
+	- `tests/unit/application/test_support_resistance.py#L191`
+- TM02 Prefix-Lower-Bound:
+	- `tests/unit/application/test_support_resistance.py#L250`
+- TM03 as_of-Vertrag bei Temporal-Semantik:
+	- `tests/unit/application/test_support_resistance.py#L302`
+- TM04 Future-Pivot-Ausschluss:
+	- `tests/unit/application/test_support_resistance.py#L413`
+- TM05 Merge-IDs/Touches/Bounds/Zeit:
+	- `tests/unit/application/test_support_resistance.py#L434`
+- TM06 Ranking ohne Future-Preis-Leak:
+	- `tests/unit/interfaces/test_chart_tk.py#L680`
+- TM07 Unknown-Verfuegbarkeit ohne Rueckdatierung:
+	- `tests/unit/application/test_support_resistance.py#L383`
+- TM08 Contract-Wiring available_at/effective_as_of:
+	- `tests/unit/application/test_chart_contract.py#L733`
+	- `tests/unit/application/test_chart_contract.py#L1026`
+- TM09 Causal Visibility Gate (hide until available/unknown):
+	- `tests/unit/interfaces/test_chart_tk.py#L593`
+	- `tests/unit/interfaces/test_chart_tk.py#L621`
+- TM10 Legacy-Geometrie-Fallback:
+	- `tests/unit/interfaces/test_chart_tk.py#L649`
+
+81851 Merge-Regression (zusatzlicher Nachweis):
+- before/exact/after Merge, IDs/Touches/Bounds/Zeit:
+	- `tests/unit/interfaces/test_desktop_tk.py#L177`
+- no-metadata causal unknown behavior:
+	- `tests/unit/interfaces/test_desktop_tk.py#L249`
+
+### Governance- und Defektabweichungen
+
+- Governance-Hinweis fortgefuehrt: terminalbezogener Exit-Code-1-Fall war toolingbedingt (fehlendes `rg` in PowerShell PATH), kein Produktivcode-Defekt.
+- Merge-Nachweis: deterministic regression tests decken Merge-Zeitfenster und Snapshot-Invarianz ab; Nachweis ist test- und kontraktgebunden.
+- Keine systemweite Kausalitaetsbehauptung: Geltung nur innerhalb verifizierter EP16-Pfade und dokumentierter Vertragsgrenzen.
+
+### Restrisiken
+
+- Visuelle Endabnahme fuer EP16 steht noch aus.
+- Git-Integration/Merge fuer EP16 steht noch aus.
+- RMDV bleibt ohne echte Marktdatenvalidierung.
+- Worktree enthaelt weiterhin bekannte Alt-Aenderungen ausserhalb des EP16-Dokumentationsscopes.
+
+### OPT-Vorschlaege (nur Vorschlag, kein Scope-Change)
+
+- OPT-01: Prefix-Performanceprofiling fuer groessere CSV-Sets vor EP17.
+- OPT-02: Zuschnitt eines stabilen CI-Subset-Laufs fuer kausale SR-Merge-Regressionen.
+- OPT-03: Konsolidierte Merge-Evidenzvorlage fuer kuenftige Gate-Berichte (ohne neue Baselinebildung).
+
+### Exakt 10 Code-/Testpfade plus 4 Doku-Pfade
+
+Code-/Testpfade (10):
+- `src/elliottwaver/application/analysis.py`
+- `src/elliottwaver/application/chart_contract.py`
+- `src/elliottwaver/application/support_resistance.py`
+- `src/elliottwaver/interfaces/chart_tk.py`
+- `src/elliottwaver/interfaces/desktop_tk.py`
+- `tests/unit/application/test_analysis.py`
+- `tests/unit/application/test_chart_contract.py`
+- `tests/unit/application/test_support_resistance.py`
+- `tests/unit/interfaces/test_chart_tk.py`
+- `tests/unit/interfaces/test_desktop_tk.py`
+
+Doku-Pfade (4):
+- `ELLIOTTWAVER_MASTER_CONTROL.md`
+- `docs/project/status/CURRENT_STATUS.md`
+- `docs/project/ROADMAP.md`
+- `engineering/HANDOVER.md`
+
+### Preflight-Checks und Zeiten
+
+- Branch: `feature/ep16-causal-sr-impl-81842`
+- HEAD: `fd0cc4cc1e106f1f5fdf964ca8f386d1447574b0`
+- Index: leer
+- Preflight Start: 2026-11-29T04:24:44.3933781+01:00
+- Preflight Ende: 2026-11-29T04:24:45.5640197+01:00
+- Dauer: 1.171s
+
+---
+
 Paket: EP15-DP
 Status: TECHNISCH UND VISUELL AKZEPTIERT (Merge ausstehend; Dokumentation + Preflight)
 Datum: 2026-11-29

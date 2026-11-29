@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from decimal import Decimal
 from typing import TYPE_CHECKING, Literal
 
-if TYPE_CHECKING:
-    from datetime import datetime
+from elliottwaver.core.shared.errors import DomainError
 
-    from elliottwaver.domain.market import Candle, Swing
+if TYPE_CHECKING:
+    from elliottwaver.domain.market import Candle, CandleTemporalSemantics, Swing
 
 
 ZoneType = Literal["support", "resistance"]
@@ -28,6 +29,7 @@ class SupportResistanceZone:
     first_timestamp: datetime
     last_timestamp: datetime
     pivot_ids: tuple[str, ...]
+    available_at: datetime | None = None
 
 
 def derive_support_resistance_zones(
@@ -35,24 +37,32 @@ def derive_support_resistance_zones(
     candles: tuple[Candle, ...],
     swings: tuple[Swing, ...],
     max_zone_width_ratio: Decimal = DEFAULT_MAX_ZONE_WIDTH_RATIO,
+    temporal_semantics_by_opened_at: dict[datetime, CandleTemporalSemantics] | None = None,
+    as_of: datetime | None = None,
+    prefix_available_at_lower_bound: datetime | None = None,
 ) -> tuple[SupportResistanceZone, ...]:
     """Create deterministic support/resistance zones from confirmed swing pivots."""
+
+    _validate_causal_inputs(
+        temporal_semantics_by_opened_at=temporal_semantics_by_opened_at,
+        as_of=as_of,
+        prefix_available_at_lower_bound=prefix_available_at_lower_bound,
+    )
 
     if not candles or not swings:
         return ()
 
     candle_by_timestamp = {candle.opened_at: candle for candle in candles}
-    raw_zones: list[SupportResistanceZone] = []
-    seen_pivot_ids: set[str] = set()
+    pivot_zone_by_id: dict[str, SupportResistanceZone] = {}
 
     for swing in sorted(
         swings, key=lambda item: (item.start_timestamp, item.end_timestamp, str(item.id))
     ):
         for pivot in (swing.start_pivot, swing.end_pivot):
-            pivot_id = str(pivot.id)
-            if pivot_id in seen_pivot_ids:
+            if as_of is not None and pivot.timestamp > as_of:
                 continue
-            seen_pivot_ids.add(pivot_id)
+
+            pivot_id = str(pivot.id)
 
             candle = candle_by_timestamp.get(pivot.timestamp)
             if candle is None:
@@ -77,17 +87,35 @@ def derive_support_resistance_zones(
             if upper_price < lower_price:
                 lower_price, upper_price = upper_price, lower_price
 
-            raw_zones.append(
-                SupportResistanceZone(
-                    zone_type=zone_type,
-                    lower_price=lower_price,
-                    upper_price=upper_price,
-                    touch_count=1,
-                    first_timestamp=pivot.timestamp,
-                    last_timestamp=pivot.timestamp,
-                    pivot_ids=(pivot_id,),
-                )
+            zone_available_at = _resolve_zone_available_at(
+                pivot_timestamp=pivot.timestamp,
+                swing=swing,
+                temporal_semantics_by_opened_at=temporal_semantics_by_opened_at,
+                prefix_available_at_lower_bound=prefix_available_at_lower_bound,
             )
+
+            candidate_zone = SupportResistanceZone(
+                zone_type=zone_type,
+                lower_price=lower_price,
+                upper_price=upper_price,
+                touch_count=1,
+                first_timestamp=pivot.timestamp,
+                last_timestamp=pivot.timestamp,
+                available_at=zone_available_at,
+                pivot_ids=(pivot_id,),
+            )
+
+            existing_zone = pivot_zone_by_id.get(pivot_id)
+            if existing_zone is None:
+                pivot_zone_by_id[pivot_id] = candidate_zone
+                continue
+
+            pivot_zone_by_id[pivot_id] = _merge_duplicate_pivot_zone(
+                existing_zone=existing_zone,
+                candidate_zone=candidate_zone,
+            )
+
+    raw_zones = tuple(pivot_zone_by_id.values())
 
     support_zones = _merge_overlapping_zones(
         tuple(zone for zone in raw_zones if zone.zone_type == "support"),
@@ -150,6 +178,7 @@ def _merge_overlapping_zones(
             touch_count=len(pivot_ids),
             first_timestamp=min(current.first_timestamp, zone.first_timestamp),
             last_timestamp=max(current.last_timestamp, zone.last_timestamp),
+            available_at=_max_optional_datetime(current.available_at, zone.available_at),
             pivot_ids=pivot_ids,
         )
 
@@ -166,3 +195,101 @@ def _max_zone_width(
     reference = abs(midpoint)
     ratio_width = reference * max_zone_width_ratio
     return max(_MIN_ZONE_WIDTH, ratio_width)
+
+
+def _merge_duplicate_pivot_zone(
+    *,
+    existing_zone: SupportResistanceZone,
+    candidate_zone: SupportResistanceZone,
+) -> SupportResistanceZone:
+    chosen_available_at = _min_optional_datetime(
+        existing_zone.available_at,
+        candidate_zone.available_at,
+    )
+    if chosen_available_at == existing_zone.available_at:
+        return existing_zone
+    return SupportResistanceZone(
+        zone_type=existing_zone.zone_type,
+        lower_price=existing_zone.lower_price,
+        upper_price=existing_zone.upper_price,
+        touch_count=existing_zone.touch_count,
+        first_timestamp=existing_zone.first_timestamp,
+        last_timestamp=existing_zone.last_timestamp,
+        available_at=chosen_available_at,
+        pivot_ids=existing_zone.pivot_ids,
+    )
+
+
+def _validate_causal_inputs(
+    *,
+    temporal_semantics_by_opened_at: dict[datetime, CandleTemporalSemantics] | None,
+    as_of: datetime | None,
+    prefix_available_at_lower_bound: datetime | None,
+) -> None:
+    if as_of is not None:
+        _validate_utc_datetime(as_of=as_of, field_name="as_of")
+
+    if prefix_available_at_lower_bound is not None:
+        _validate_utc_datetime(
+            as_of=prefix_available_at_lower_bound,
+            field_name="prefix_available_at_lower_bound",
+        )
+
+    if temporal_semantics_by_opened_at is not None and as_of is None:
+        message = "as_of is required when temporal semantics are provided"
+        raise DomainError(message)
+
+    if (
+        as_of is not None
+        and prefix_available_at_lower_bound is not None
+        and prefix_available_at_lower_bound > as_of
+    ):
+        message = "prefix_available_at_lower_bound must not be after as_of"
+        raise DomainError(message)
+
+
+def _resolve_zone_available_at(
+    *,
+    pivot_timestamp: datetime,
+    swing: Swing,
+    temporal_semantics_by_opened_at: dict[datetime, CandleTemporalSemantics] | None,
+    prefix_available_at_lower_bound: datetime | None,
+) -> datetime | None:
+    pivot_available_at = None
+    if temporal_semantics_by_opened_at is not None:
+        semantics = temporal_semantics_by_opened_at.get(pivot_timestamp)
+        if semantics is not None:
+            pivot_available_at = semantics.available_at
+
+    available_candidates = tuple(
+        candidate
+        for candidate in (
+            pivot_available_at,
+            swing.confirmed_at,
+            prefix_available_at_lower_bound,
+        )
+        if candidate is not None
+    )
+    if not available_candidates:
+        return None
+    return max(available_candidates)
+
+
+def _max_optional_datetime(*values: datetime | None) -> datetime | None:
+    present = tuple(value for value in values if value is not None)
+    if not present:
+        return None
+    return max(present)
+
+
+def _min_optional_datetime(*values: datetime | None) -> datetime | None:
+    present = tuple(value for value in values if value is not None)
+    if not present:
+        return None
+    return min(present)
+
+
+def _validate_utc_datetime(*, as_of: datetime, field_name: str) -> None:
+    if as_of.tzinfo is None or as_of.utcoffset() != UTC.utcoffset(None):
+        message = f"{field_name} must be timezone-aware UTC"
+        raise DomainError(message)
