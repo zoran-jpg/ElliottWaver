@@ -5,6 +5,15 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from tests.unit.application.test_system_causality import (
+    CUTOFF,
+    assert_causal_times,
+    assert_fibonacci,
+    assert_nonempty,
+    full_chain_paths,
+    run_fixture,
+)
+
 from elliottwaver.application import (
     AnalysisApplication,
     AnalysisRequest,
@@ -235,6 +244,14 @@ def test_build_csv_analysis_application_fixed_as_of_is_invariant_for_future_exte
             request
         )
         timeframe_result = result.analysis.timeframe_results[0]
+        # No temporal metadata: this is an explicit negative control, not a proof
+        # of nonempty causal forecasts. The positive control below is separate.
+        assert not timeframe_result.candles
+        assert not timeframe_result.temporal_records
+        assert not timeframe_result.prepared_swings
+        assert not timeframe_result.selection_result.selected_candidates
+        assert result.forecast.primary_scenario is None
+        assert not result.forecast.projections
         selected_wave_ids = tuple(
             str(selected.scored_candidate.candidate.wave.id.value)
             for selected in timeframe_result.selection_result.selected_candidates
@@ -258,3 +275,13 @@ def test_build_csv_analysis_application_fixed_as_of_is_invariant_for_future_exte
     extended_snapshot = _run_snapshot(extended_path)
 
     assert base_snapshot == extended_snapshot
+
+
+def test_build_csv_analysis_application_temporal_positive_control(tmp_path: Path) -> None:
+    """The real bootstrap must produce nonempty causal forecasts and projections."""
+    base, _, _ = full_chain_paths(tmp_path)
+    result = run_fixture(base)
+    assert_nonempty(result)
+    assert_causal_times(result, CUTOFF)
+    assert_fibonacci(result)
+    assert len(result.analysis.timeframe_results[0].candles) == 100
