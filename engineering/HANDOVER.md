@@ -1,5 +1,36 @@
 # ElliottWaver - Engineering Handover
 
+Paket: EP16-81927
+Status: CODE-ABNAHME UND LOKALE SYNCHRONISATION PASS; FORMALER DOKUMENTATIONSABSCHLUSS AUSSTEHEND
+Datum: 2026-12-12
+Accepted code baseline: main / 8ecf6dccc4ada7b7daaa948f873db5f6fcd222ff
+
+## EP16 Post-Merge Acceptance and Local Synchronisation (81925/81926)
+
+- EP16 code acceptance: local technical and visual acceptance complete; PR #10 merged on 2026-12-12 at 16:48:16 UTC under PO approval 81925.
+- Accepted code baseline (not a future documentation commit): main `8ecf6dccc4ada7b7daaa948f873db5f6fcd222ff`; tree `6be296cb50f16411beabd719e9d230f1dbf3af20`, identical to feature `6446540a642cf515cc21afc994230114cd13c83d`. First parent `fd0cc4cc1e106f1f5fdf964ca8f386d1447574b0`; second parent the accepted feature SHA. Feature branch retained.
+- GitHub Actions matrix: PR run [48999314241](https://github.com/zoran-jpg/ElliottWaver/actions/runs/48999314241) 4/4 success; main push run [48999784368](https://github.com/zoran-jpg/ElliottWaver/actions/runs/48999784368) 4/4 success. Both quality and wheel-smoke on Ubuntu/Windows, Python 3.12. These results belong to the accepted code baseline, not to the subsequent documentation delta.
+- Local 81922: 637/637 tests, 92.35% coverage, 6/6 gates, 32/32 targeted S/R; 81923: original TM01-TM10, RT01-RT12, visual 3/3 accepted within tested scope; 108/108 isolated geometry comparisons (81921). 81924 governance tests 3/3.
+- 81926: PASS_LOCAL_MAIN_SYNC, 9.781 s, local main and origin/main match the accepted main SHA/tree, empty index, no tracked edits before 81927. 194 tracked files, 21 untracked status entries, 212 regular files compared byte-for-byte; 10 worktree registrations retained (9 other registrations). Nested worktree directories checked as entries/registrations, not recursively hashed. Historical protected SHA256 13/13 and practice CSV 5/5 matched before and after; no new baseline.
+- EP16 official documentation closure is pending integration and Product Owner review of 81927. This preparation authorizes four documentation files only, no commit/push/PR/merge. Targeted governance test evidence from 81927 must be reviewed separately; no new result is claimed here. The full code gates are retained from 81922 and PR/main CI, not rerun locally for this docs-only preparation per PO 81927. PROJECT_MANIFEST.md requires full quality gates before package completion; reconcile that requirement through separately approved CI for the documentation delta and PO review before formal closure. No permanent governance exception is declared.
+- Closure rule for this record: once the exact validated documentation delta is integrated, its applicable CI accepted, and the Product Owner confirms formal closure, EP16 is officially completed without requiring another status-only commit. Until that event, Chapter 01 official progress remains 6/8 (75%); on confirmed closure it becomes 7/8 (87.5%). EP17 remains blocked until closure and separate PO specification/approval. Roadmap V3.0 scope, budgets and sequence unchanged. No system-wide look-ahead or real-market-data validation claim.
+
+### CI job evidence
+
+| Job | PR run job ID | Main run job ID | Result |
+|---|---:|---:|---|
+| quality (ubuntu-latest, 3.12) | 150711971783 | 150713486627 | success/success |
+| quality (windows-latest, 3.12) | 150711972094 | 150713486532 | success/success |
+| wheel-smoke (ubuntu-latest, 3.12) | 150711972275 | 150713486150 | success/success |
+| wheel-smoke (windows-latest, 3.12) | 150711972129 | 150713486455 | success/success |
+
+- 81926 report: `C:/Users/User/AppData/Local/Temp/SLOBODA-81926-bbbc1a2x/81926_Bericht.txt`; endmark ENDE SLOBODA 81926. The report remains outside the repository.
+- 81927 permitted paths: `ELLIOTTWAVER_MASTER_CONTROL.md`, `docs/project/ROADMAP.md`, `docs/project/status/CURRENT_STATUS.md`, `engineering/HANDOVER.md`. No source/test/manifest/metrics/decisions changes. Commit, push, PR and merge require subsequent approval.
+
+---
+
+## Historical EP16-81924 record (superseded by 81925/81926)
+
 Paket: EP16-81924
 Status: TECHNISCH UND VISUELL AKZEPTIERT (Git-Integration und Post-Merge-Abnahme ausstehend)
 Datum: 2026-12-12
