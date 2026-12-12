@@ -1,5 +1,52 @@
 # ElliottWaver - Engineering Handover
 
+Paket: EP16-81924
+Status: TECHNISCH UND VISUELL AKZEPTIERT (Git-Integration und Post-Merge-Abnahme ausstehend)
+Datum: 2026-12-12
+Branch / pre-commit HEAD: feature/ep16-causal-sr-impl-81842 / 6c5ca5ee105eeeaebc4486f367f68d404ec7bcb2
+
+## EP16 Final Acceptance and Git Integration (81924)
+
+- EP16: technically and visually accepted for the verified local scope (81922/81923); GitHub integration, PR CI and post-merge acceptance pending.
+- 2026-12-12: 637/637 tests, 92.35% coverage, six local gates PASS; 32/32 targeted S/R cases. Python 3.12.10, pytest 8.4.2. Previous 618/92.22% is historical.
+- Original TM01-TM10 and RT01-RT12 accepted within tested scenarios; 108/108 isolated EP15 S/R geometry comparisons; supplemental actual EP15 legacy selection/render limits 1, 3, 5 PASS.
+- Historical protection 81844: 13/13 SHA256 matches and 5/5 practice CSV matches before/after 81922. No new baseline.
+- Visual regression: 3/3 accepted for the protected EP16_Merge_Praxistest.csv on 2026-12-12. Screenshots corroborate zones; exact contacts and timestamps are from 81923.
+- EP17, system-wide look-ahead validation and RMDV real market-data validation remain pending; Roadmap V3.0 scope and order unchanged.
+- PO 81924 authorizes exactly two code/test and four documentation paths, local commit/push and PR creation; no merge or EP17. PR CI expected: quality and wheel-smoke, Ubuntu and Windows (4 jobs). No CI success claimed yet.
+
+### Hardening and evidence
+
+- DEF-EP16-REV-001: future contact admission before confirmation; DEF-EP16-REV-002: unknown contact mixed with confirmed geometry. Pending contacts excluded, unknown groups separate, explicit metadata validated, prefix floor cannot create confirmation. Existing legacy geometry and width cap retained.
+- 81921 isolated red/green 21/32 -> 32/32; 81922 full project test 637/637, 92.35%, gates 6/6, 38.781 s. First interrupted 81922 run stopped before applying; subsequent full run PASS.
+- Validated blob IDs: support_resistance.py `2ea6b272d368b30bd03c4b0ce436b885d0a66e18`; test_support_resistance.py `84e581980759eac7c238586d59e366e1dd2a112f`.
+- 81923 read-only supplemental result: PASS_SUPPLEMENTAL_CHECKS; both blobs match before/after; isolated module imports confirmed.
+- Protected practice CSV SHA256 `1da7a817fb1cd3d431ff97c8856e922aa9aad2f10c52d65ad7090dc7f445bea0`. UTC 2026-08-01 11:59:59 resistance 108-110, 1 contact, available 10:00; 12:00:00 and 12:00:01 resistance 108-111, 2 contacts, available 12:00; render_count=2 in all three. GUI screenshots reviewed and consistent; exact IDs/contact counts are technical evidence, not directly readable in GUI.
+- Reports 81922/81923 and screenshots retained outside repo; do not stage CSVs or reports. Supplemental checks are external, not part of the 637 automated tests.
+
+### Original TM01-TM10 mapping (supersedes historical misnumbering below)
+
+| ID (original 81841) | Verified evidence / bounded PASS |
+|---|---|
+| TM01 Legacy compatibility | 81923 actual EP15 selection/render, limits 1/3/5; RT10 legacy geometry and chart fallback |
+| TM02 before/exact/after availability | S/R merge boundary regression; desktop productive CSV 108-110 then 108-111; unknown/pending hidden |
+| TM03 maximum_candles / prefix | test_analysis causal pipeline and no-tail floor; test_chart_contract lower-bound parametrization; RT08 |
+| TM04 historical pivot replacement | 81923 C11 adapter scenario through S/R: old resistance 13 removed, 14 and support 6 added; 7/12 retained; RT06 |
+| TM05 merge width cap | RT12 exact separate intervals 95-100 and 96-103 |
+| TM06 ranking/recency/proximity | 81923 separate touches, recency, proximity, future reference and temporal eligibility PASS |
+| TM07 productive chart contract | test_chart_contract causal swing/floor; desktop CSV -> contract -> render |
+| TM08 fixed as_of future extension | RT09 full S/R snapshot; desktop visible-zone snapshot invariant |
+| TM09 EP15 golden master | 108/108 isolated geometry comparisons (81921); actual legacy selection/render 81923 |
+| TM10 error contracts and UTC | RT07/08/11, missing metadata desktop case, as_of/UTC/floor validation |
+
+### Integration boundary
+
+- Six paths relative to pre-commit HEAD: two validated Python files plus four operational docs. Cumulative PR allowlist remains 14 paths against EP15 main. Protected files, legacy worktrees and other untracked entries excluded. No extra cost, no merge, no EP17. Documentation reflects pre-commit state; actual SHA/push and PR/CI evidence must follow.
+
+---
+
+## Historical EP16-DP record (2026-11-29; superseded by 81924)
+
 Paket: EP16-DP
 Status: TECHNISCH AKZEPTIERT (visuelle Endabnahme und Git-Integration ausstehend)
 Datum: 2026-11-29
@@ -27,7 +74,7 @@ Branch / HEAD: feature/ep16-causal-sr-impl-81842 / fd0cc4cc1e106f1f5fdf964ca8f38
 
 ### TM01-TM10 Zuordnung und Assertions
 
-Zuordnung aus 81841/81844 fortgefuehrt und gegen aktuelle Assertions nachgewiesen:
+Historische Zuordnung aus 81841/81844 (abweichende Nummerierung; durch Originalmatrix 81924 oben ersetzt):
 - TM01 Zeitmodell/available_at-Ableitung:
 	- `tests/unit/application/test_support_resistance.py#L191`
 - TM02 Prefix-Lower-Bound:

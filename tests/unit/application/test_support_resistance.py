@@ -1,7 +1,9 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta, timezone
 from decimal import Decimal
+from typing import TYPE_CHECKING
 
 import pytest
 
@@ -21,6 +23,9 @@ from elliottwaver.domain.market import (
     Price,
     Swing,
 )
+
+if TYPE_CHECKING:
+    from elliottwaver.application.support_resistance import SupportResistanceZone
 
 _SYMBOL = Symbol("EURUSD")
 _TIMEFRAME = MarketTimeframe.ONE_HOUR
@@ -431,7 +436,16 @@ def test_derive_support_resistance_zones_excludes_future_pivots_in_causal_mode()
     assert zones[0].pivot_ids == (str(low.id),)
 
 
-def test_derive_support_resistance_zones_merge_sets_ids_touches_bounds_and_latest_time() -> None:
+@pytest.mark.parametrize(
+    ("seconds", "expected_upper", "expected_touches"),
+    [(-1, "100", 1), (0, "103", 2), (1, "103", 2)],
+    ids=["RT01-before", "RT02-exact", "RT03-after"],
+)
+def test_derive_support_resistance_zones_merge_sets_ids_touches_bounds_and_latest_time(
+    seconds: int,
+    expected_upper: str,
+    expected_touches: int,
+) -> None:
     candles = (
         _candle(hour=0, open_price="100", high="108", low="95", close="104"),
         _candle(hour=1, open_price="103", high="110", low="96", close="106"),
@@ -479,16 +493,281 @@ def test_derive_support_resistance_zones_merge_sets_ids_touches_bounds_and_lates
         ),
     )
 
+    merge_at = datetime(2026, 7, 21, 3, 30, tzinfo=UTC)
+    as_of = merge_at + timedelta(seconds=seconds)
     zones = derive_support_resistance_zones(
         candles=candles,
         swings=swings,
         max_zone_width_ratio=Decimal("0.20"),
-        as_of=datetime(2026, 7, 21, 3, 0, tzinfo=UTC),
+        as_of=as_of,
     )
 
-    support = next(zone for zone in zones if zone.zone_type == "support")
+    supports = tuple(zone for zone in zones if zone.zone_type == "support")
+    assert len(supports) == 1
+    support = supports[0]
+    expected_pivots = (low_a,) if seconds < 0 else (low_a, low_b)
     assert support.lower_price == Decimal("95")
-    assert support.upper_price == Decimal("103")
-    assert support.touch_count == 2
-    assert support.pivot_ids == tuple(sorted((str(low_a.id), str(low_b.id))))
-    assert support.available_at == datetime(2026, 7, 21, 3, 30, tzinfo=UTC)
+    assert support.upper_price == Decimal(expected_upper)
+    assert support.touch_count == expected_touches
+    assert support.pivot_ids == tuple(sorted(str(pivot.id) for pivot in expected_pivots))
+    assert support.first_timestamp == low_a.timestamp
+    assert support.last_timestamp == expected_pivots[-1].timestamp
+    expected_at = datetime(2026, 7, 21, 2, 30, tzinfo=UTC) if seconds < 0 else merge_at
+    assert support.available_at == expected_at
+    assert all(zone.available_at is not None and zone.available_at <= as_of for zone in zones)
+
+
+# EP16 causal-contact contract regression fixtures. Times are UTC.
+def _rt_time(hour: int, minute: int = 0) -> datetime:
+    return datetime(2026, 7, 21, hour, minute, tzinfo=UTC)
+
+
+def _rt_market() -> tuple[tuple[Candle, ...], tuple[Swing, ...]]:
+    candles = (
+        _candle(hour=0, open_price="100", high="108", low="95", close="104"),
+        _candle(hour=1, open_price="103", high="110", low="96", close="106"),
+        _candle(hour=2, open_price="103", high="109", low="96", close="104"),
+    )
+    low_a = replace(
+        _pivot(suffix=50, hour=0, price="95", pivot_type=PivotType.LOW),
+        confirmed_at=_rt_time(1, 5),
+    )
+    high = replace(
+        _pivot(suffix=51, hour=1, price="110", pivot_type=PivotType.HIGH),
+        confirmed_at=_rt_time(2, 7),
+    )
+    low_b = replace(
+        _pivot(suffix=52, hour=2, price="96", pivot_type=PivotType.LOW),
+        confirmed_at=_rt_time(3, 7),
+    )
+    return candles, (
+        replace(_swing(suffix=50, start=low_a, end=high), confirmed_at=_rt_time(2, 30)),
+        replace(_swing(suffix=51, start=high, end=low_b), confirmed_at=_rt_time(3, 30)),
+    )
+
+
+def _rt_semantics(candles: tuple[Candle, ...]) -> dict[datetime, CandleTemporalSemantics]:
+    return {
+        candle.opened_at: CandleTemporalSemantics(
+            opened_at=candle.opened_at,
+            closed_at=candle.opened_at + timedelta(hours=1),
+            available_at=candle.opened_at + timedelta(hours=1, minutes=5),
+            is_closed=True,
+        )
+        for candle in candles
+    }
+
+
+def _rt_supports(zones: tuple[SupportResistanceZone, ...]) -> tuple[SupportResistanceZone, ...]:
+    return tuple(zone for zone in zones if zone.zone_type == "support")
+
+
+def test_rt04_confirmed_and_unknown_contacts_do_not_merge() -> None:
+    candles, swings = _rt_market()
+    supports = _rt_supports(
+        derive_support_resistance_zones(
+            candles=candles,
+            swings=(swings[0], replace(swings[1], confirmed_at=None)),
+            max_zone_width_ratio=Decimal("0.20"),
+            as_of=_rt_time(4),
+        )
+    )
+    assert len(supports) == 2
+    known, unknown = supports
+    assert (known.lower_price, known.upper_price) == (Decimal("95"), Decimal("100"))
+    assert known.touch_count == 1
+    assert known.pivot_ids == (str(swings[0].start_pivot.id),)
+    assert known.available_at == _rt_time(2, 30)
+    assert (unknown.lower_price, unknown.upper_price) == (Decimal("96"), Decimal("103"))
+    assert unknown.touch_count == 1
+    assert unknown.pivot_ids == (str(swings[1].end_pivot.id),)
+    assert unknown.available_at is None
+
+
+def test_rt05_unknown_swings_are_not_confirmed_by_candle_metadata() -> None:
+    candles, swings = _rt_market()
+    zones = derive_support_resistance_zones(
+        candles=candles,
+        swings=tuple(replace(swing, confirmed_at=None) for swing in swings),
+        temporal_semantics_by_opened_at=_rt_semantics(candles),
+        as_of=_rt_time(4),
+    )
+    assert zones
+    assert all(zone.available_at is None for zone in zones)
+
+
+def test_rt06_reused_pivot_keeps_earliest_confirmed_selection() -> None:
+    candles, swings = _rt_market()
+    zones = derive_support_resistance_zones(candles=candles, swings=swings, as_of=_rt_time(4))
+    reversed_zones = derive_support_resistance_zones(
+        candles=candles,
+        swings=tuple(reversed(swings)),
+        as_of=_rt_time(4),
+    )
+    resistance = tuple(zone for zone in zones if zone.zone_type == "resistance")
+    assert len(resistance) == 1
+    assert resistance[0].touch_count == 1
+    assert resistance[0].pivot_ids == (str(swings[0].end_pivot.id),)
+    assert resistance[0].available_at == _rt_time(2, 30)
+    assert reversed_zones == zones
+
+
+@pytest.mark.parametrize("mode", ["open", "delayed", "partial", "missing", "mismatched"])
+def test_rt07_explicit_candle_metadata_cannot_confirm_early(mode: str) -> None:
+    candles, swings = _rt_market()
+    semantics = _rt_semantics(candles)
+    timestamp = candles[2].opened_at
+    if mode == "open":
+        semantics[timestamp] = CandleTemporalSemantics(opened_at=timestamp, is_closed=False)
+    elif mode == "delayed":
+        semantics[timestamp] = replace(semantics[timestamp], available_at=_rt_time(5))
+    elif mode == "partial":
+        semantics[timestamp] = replace(semantics[timestamp], is_closed=None)
+    elif mode == "missing":
+        del semantics[timestamp]
+    else:
+        semantics[timestamp] = semantics[candles[1].opened_at]
+
+    zones = derive_support_resistance_zones(
+        candles=candles,
+        swings=swings,
+        temporal_semantics_by_opened_at=semantics,
+        max_zone_width_ratio=Decimal("0.20"),
+        as_of=_rt_time(4),
+    )
+    supports = _rt_supports(zones)
+    known = tuple(zone for zone in supports if zone.available_at is not None)
+    assert len(known) == 1
+    assert known[0].upper_price == Decimal("100")
+    assert known[0].touch_count == 1
+    assert known[0].available_at == _rt_time(2, 30)
+    if mode in {"open", "delayed"}:
+        assert supports == known
+    else:
+        unknown = tuple(zone for zone in supports if zone.available_at is None)
+        assert len(unknown) == 1
+        assert unknown[0].pivot_ids == (str(swings[1].end_pivot.id),)
+
+    if mode == "delayed":
+        after = _rt_supports(
+            derive_support_resistance_zones(
+                candles=candles,
+                swings=swings,
+                temporal_semantics_by_opened_at=semantics,
+                max_zone_width_ratio=Decimal("0.20"),
+                as_of=_rt_time(5),
+            )
+        )
+        assert len(after) == 1
+        assert after[0].upper_price == Decimal("103")
+        assert after[0].touch_count == 2
+        assert after[0].available_at == _rt_time(5)
+
+
+@pytest.mark.parametrize("with_metadata", [True, False])
+def test_rt08_prefix_floor_does_not_create_confirmation(with_metadata: bool) -> None:
+    candles, swings = _rt_market()
+    zones = derive_support_resistance_zones(
+        candles=candles,
+        swings=tuple(replace(swing, confirmed_at=None) for swing in swings),
+        temporal_semantics_by_opened_at=_rt_semantics(candles) if with_metadata else None,
+        prefix_available_at_lower_bound=_rt_time(3, 45),
+        as_of=_rt_time(4),
+    )
+    assert zones
+    assert all(zone.available_at is None for zone in zones)
+
+
+def test_rt09_fixed_as_of_is_invariant_to_future_swing_and_candle_extension() -> None:
+    candles, swings = _rt_market()
+    as_of = _rt_time(3, 29)
+    prefix = derive_support_resistance_zones(
+        candles=candles[:2],
+        swings=swings[:1],
+        temporal_semantics_by_opened_at=_rt_semantics(candles[:2]),
+        max_zone_width_ratio=Decimal("0.20"),
+        as_of=as_of,
+    )
+    extended = derive_support_resistance_zones(
+        candles=candles,
+        swings=swings,
+        temporal_semantics_by_opened_at=_rt_semantics(candles),
+        max_zone_width_ratio=Decimal("0.20"),
+        as_of=as_of,
+    )
+    assert prefix
+    assert extended == prefix
+
+
+def _rt_legacy_snapshot(zones: tuple[SupportResistanceZone, ...]) -> tuple[tuple[object, ...], ...]:
+    return tuple(
+        (
+            zone.zone_type,
+            zone.lower_price,
+            zone.upper_price,
+            zone.touch_count,
+            zone.first_timestamp,
+            zone.last_timestamp,
+            zone.pivot_ids,
+        )
+        for zone in zones
+    )
+
+
+def test_rt10_legacy_matches_ep15_golden_geometry() -> None:
+    # Frozen reference from fd0cc4cc1e106f1f5fdf964ca8f386d1447574b0, same inputs.
+    candles, swings = _rt_market()
+    low_a_id = str(swings[0].start_pivot.id)
+    high_id = str(swings[0].end_pivot.id)
+    low_b_id = str(swings[1].end_pivot.id)
+    zones = derive_support_resistance_zones(
+        candles=candles,
+        swings=swings,
+        max_zone_width_ratio=Decimal("0.20"),
+    )
+    assert _rt_legacy_snapshot(zones) == (
+        (
+            "support",
+            Decimal("95"),
+            Decimal("103"),
+            2,
+            _rt_time(0),
+            _rt_time(2),
+            tuple(sorted((low_a_id, low_b_id))),
+        ),
+        ("resistance", Decimal("106"), Decimal("110"), 1, _rt_time(1), _rt_time(1), (high_id,)),
+    )
+
+
+@pytest.mark.parametrize(
+    ("as_of", "floor", "message"),
+    [
+        (_rt_time(4).replace(tzinfo=None), None, "as_of must be timezone-aware UTC"),
+        (
+            _rt_time(4).astimezone(timezone(timedelta(hours=1))),
+            None,
+            "as_of must be timezone-aware UTC",
+        ),
+        (_rt_time(4), _rt_time(3).replace(tzinfo=None), "lower_bound must be timezone-aware UTC"),
+        (_rt_time(4), _rt_time(5), "lower_bound must not be after as_of"),
+    ],
+)
+def test_rt11_invalid_time_contract(as_of: datetime, floor: datetime | None, message: str) -> None:
+    with pytest.raises(DomainError, match=message):
+        derive_support_resistance_zones(
+            candles=(),
+            swings=(),
+            as_of=as_of,
+            prefix_available_at_lower_bound=floor,
+        )
+
+
+def test_rt12_merge_width_cap_remains_unchanged() -> None:
+    candles, swings = _rt_market()
+    supports = _rt_supports(
+        derive_support_resistance_zones(candles=candles, swings=swings, as_of=_rt_time(4))
+    )
+    assert tuple((zone.lower_price, zone.upper_price, zone.touch_count) for zone in supports) == (
+        (Decimal("95"), Decimal("100"), 1),
+        (Decimal("96"), Decimal("103"), 1),
+    )

@@ -1,19 +1,28 @@
 ELLIOTTWAVER — MASTER CONTROL
 Version: 1.0
 Erstellt: 2026-11-20
-Status: Steuerungsgrundlage; DEF-GOV-001 abgeschlossen, EP-DEF-14 offiziell abgeschlossen, EP15 offiziell abgeschlossen, EP16 technisch akzeptiert (visuelle Endabnahme und Git-Integration ausstehend)
+Status: Steuerungsgrundlage; DEF-GOV-001 abgeschlossen, EP-DEF-14 offiziell abgeschlossen, EP15 offiziell abgeschlossen, EP16 technisch und visuell akzeptiert (Git-Integration und Post-Merge-Abnahme ausstehend)
 Gültigkeit: Verbindlicher Arbeitsauftrag für GitHub Copilot im ElliottWaver-Repository.
 Hinweis: Historische Implementierungs- und Testergebnisse sind Berichte, keine aktuelle Repository-Verifikation.
 0. Schnellstart für Copilot
 Rolle: Senior Implementation Engineer. Lies diese Datei vollständig, prüfe die bestehenden Repository-Regeln (insbesondere .github/copilot-instructions.md) und befolge die strengere Sicherheitsregel bei Konflikten. Arbeite nur am ausdrücklich freigegebenen Paket.
 
-Aktuell freigegeben: EP16-DP — Documentation and Final Preflight.
-Vorheriges Paket: EP16-FIC — Final Integrity Completion.
+Aktuell freigegeben: 81924 — EP16 Final Git Integration (kein Merge, kein EP17).
+Vorheriges Paket: 81923 — Final Acceptance (technische und visuelle Abnahme).
 Startbedingung: Implementierungsfreigabe liegt vor; Git-Schreiboperationen bleiben separat genehmigungspflichtig.
 
 Nach jedem Paket: Prüfergebnisse in engineering/HANDOVER.md dokumentieren, Änderungen und offene Risiken offenlegen, dann STOPP. Keine Folgepakete oder Commits ohne gesonderte Freigabe.
 
-Aktualisierung 2026-11-29 (EP16-DP Abschlussstand):
+Aktualisierung 2026-12-12 (81924, Stand vor Abschlusscommit):
+- EP16: technically and visually accepted for the verified local scope (81922/81923); GitHub integration, PR CI and post-merge acceptance pending.
+- 2026-12-12: 637/637 tests, 92.35% coverage, six local gates PASS; 32/32 targeted S/R cases. Python 3.12.10, pytest 8.4.2. Previous 618/92.22% is historical.
+- Original TM01-TM10 and RT01-RT12 accepted within tested scenarios; 108/108 isolated EP15 S/R geometry comparisons; supplemental actual EP15 legacy selection/render limits 1, 3, 5 PASS.
+- Historical protection 81844: 13/13 SHA256 matches and 5/5 practice CSV matches before/after 81922. No new baseline.
+- Visual regression: 3/3 accepted for the protected EP16_Merge_Praxistest.csv on 2026-12-12. Screenshots corroborate zones; exact contacts and timestamps are from 81923.
+- EP17, system-wide look-ahead validation and RMDV real market-data validation remain pending; Roadmap V3.0 scope and order unchanged.
+- PO 81924 authorizes exactly two code/test and four documentation paths, local commit/push and PR creation; no merge or EP17. PR CI expected: quality and wheel-smoke, Ubuntu and Windows (4 jobs). No CI success claimed yet.
+
+Historische Aktualisierung 2026-11-29 (EP16-DP Abschlussstand, durch 81924 ueberholt):
 - EP14 ist offiziell abgeschlossen.
 - EP15 ist offiziell abgeschlossen (Governance-/Dokumentationsabschluss erfolgt).
 - EP16 ist technisch akzeptiert.

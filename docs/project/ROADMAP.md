@@ -56,13 +56,14 @@ It is a planning document, not a source of verified quality metrics.
   - Temporal correction retained: confirmation timestamp corrected from 08:05 UTC to 11:30 UTC in productive path.
   - Scope boundaries retained: geometric rules unchanged, support/resistance remains non-causal, RMDV without real market-data validation.
   - EP17 follow-up note: prefix-performance optimization remains planned.
-- EP16: Technically accepted (visual end-acceptance and git integration pending)
+- EP16: Technically and visually accepted locally (81923); Git integration and post-merge acceptance pending
   - Scope: causal SR hardening/reporting, merge-regression codification, final integrity completion, and documentation/preflight synchronization.
-  - Validation baseline: 618 tests, 92.22% coverage, 6/6 gates PASS.
+  - Current local validation: 637 tests, 92.35% coverage, 6/6 gates PASS, TM01-TM10 and visual 3/3 accepted. Historical baseline: 618 tests, 92.22%.
   - Integrity baseline: original 81844 protected hash set rechecked (13/13 MATCH).
   - Practice-data verification: EP14/EP15 CSVs matched 81838; EP16 merge practice CSV matched expected SHA256.
   - Known operational note: recent terminal exit-code-1 event traced to missing `rg` binary in PowerShell PATH.
   - Scope boundary retained: no system-wide causality claim; evidence remains contract/path-specific.
+- EP17: Planned; blocked until EP16 official post-merge closure. System-wide causality validation and prefix performance follow-up.
 - EP-08+ and further strategic packages: Planned
   - To be activated only after explicit Product Owner approval.
 

@@ -8,6 +8,7 @@ from decimal import Decimal
 from typing import TYPE_CHECKING, Literal
 
 from elliottwaver.core.shared.errors import DomainError
+from elliottwaver.domain.market.candle_availability import ConfirmationTimestampStatus
 
 if TYPE_CHECKING:
     from elliottwaver.domain.market import Candle, CandleTemporalSemantics, Swing
@@ -41,7 +42,7 @@ def derive_support_resistance_zones(
     as_of: datetime | None = None,
     prefix_available_at_lower_bound: datetime | None = None,
 ) -> tuple[SupportResistanceZone, ...]:
-    """Create deterministic support/resistance zones from confirmed swing pivots."""
+    """Derive zones; in causal mode pending contacts never enter a merge."""
 
     _validate_causal_inputs(
         temporal_semantics_by_opened_at=temporal_semantics_by_opened_at,
@@ -68,6 +69,16 @@ def derive_support_resistance_zones(
             if candle is None:
                 continue
 
+            eligible, zone_available_at = _resolve_zone_availability(
+                pivot_timestamp=pivot.timestamp,
+                swing=swing,
+                temporal_semantics_by_opened_at=temporal_semantics_by_opened_at,
+                prefix_available_at_lower_bound=prefix_available_at_lower_bound,
+                as_of=as_of,
+            )
+            if not eligible:
+                continue
+
             open_price = candle.open.value
             close_price = candle.close.value
             high_price = candle.high.value
@@ -86,13 +97,6 @@ def derive_support_resistance_zones(
 
             if upper_price < lower_price:
                 lower_price, upper_price = upper_price, lower_price
-
-            zone_available_at = _resolve_zone_available_at(
-                pivot_timestamp=pivot.timestamp,
-                swing=swing,
-                temporal_semantics_by_opened_at=temporal_semantics_by_opened_at,
-                prefix_available_at_lower_bound=prefix_available_at_lower_bound,
-            )
 
             candidate_zone = SupportResistanceZone(
                 zone_type=zone_type,
@@ -117,15 +121,23 @@ def derive_support_resistance_zones(
 
     raw_zones = tuple(pivot_zone_by_id.values())
 
-    support_zones = _merge_overlapping_zones(
-        tuple(zone for zone in raw_zones if zone.zone_type == "support"),
-        max_zone_width_ratio=max_zone_width_ratio,
+    # Unknown contacts cannot contribute prices or touches to a confirmed zone.
+    groups: tuple[tuple[SupportResistanceZone, ...], ...] = (raw_zones,)
+    if as_of is not None:
+        groups = (
+            tuple(zone for zone in raw_zones if zone.available_at is not None),
+            tuple(zone for zone in raw_zones if zone.available_at is None),
+        )
+    zone_types: tuple[ZoneType, ...] = ("support", "resistance")
+    return tuple(
+        merged
+        for zone_type in zone_types
+        for group in groups
+        for merged in _merge_overlapping_zones(
+            tuple(zone for zone in group if zone.zone_type == zone_type),
+            max_zone_width_ratio=max_zone_width_ratio,
+        )
     )
-    resistance_zones = _merge_overlapping_zones(
-        tuple(zone for zone in raw_zones if zone.zone_type == "resistance"),
-        max_zone_width_ratio=max_zone_width_ratio,
-    )
-    return support_zones + resistance_zones
 
 
 def _merge_overlapping_zones(
@@ -248,31 +260,42 @@ def _validate_causal_inputs(
         raise DomainError(message)
 
 
-def _resolve_zone_available_at(
+def _resolve_zone_availability(
     *,
     pivot_timestamp: datetime,
     swing: Swing,
     temporal_semantics_by_opened_at: dict[datetime, CandleTemporalSemantics] | None,
     prefix_available_at_lower_bound: datetime | None,
-) -> datetime | None:
-    pivot_available_at = None
-    if temporal_semantics_by_opened_at is not None:
-        semantics = temporal_semantics_by_opened_at.get(pivot_timestamp)
-        if semantics is not None:
-            pivot_available_at = semantics.available_at
-
-    available_candidates = tuple(
-        candidate
-        for candidate in (
-            pivot_available_at,
-            swing.confirmed_at,
-            prefix_available_at_lower_bound,
-        )
-        if candidate is not None
+    as_of: datetime | None,
+) -> tuple[bool, datetime | None]:
+    """Return eligibility and availability; unknown is distinct from pending."""
+    semantics = (
+        temporal_semantics_by_opened_at.get(pivot_timestamp)
+        if temporal_semantics_by_opened_at is not None
+        else None
     )
-    if not available_candidates:
-        return None
-    return max(available_candidates)
+    if as_of is not None:
+        if swing.confirmed_at is not None and swing.confirmed_at > as_of:
+            return False, None
+        status = (
+            semantics.confirmation_status(as_of=as_of)
+            if semantics is not None and semantics.opened_at == pivot_timestamp
+            else ConfirmationTimestampStatus.UNKNOWN
+        )
+        if status is ConfirmationTimestampStatus.PENDING:
+            return False, None
+        if swing.confirmed_at is None or (
+            temporal_semantics_by_opened_at is not None
+            and status is not ConfirmationTimestampStatus.CONFIRMED
+        ):
+            return True, None
+
+    available_at = _max_optional_datetime(
+        semantics.available_at if semantics is not None else None,
+        swing.confirmed_at,
+        prefix_available_at_lower_bound,
+    )
+    return True, available_at
 
 
 def _max_optional_datetime(*values: datetime | None) -> datetime | None:
