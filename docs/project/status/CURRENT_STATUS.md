@@ -8,20 +8,34 @@ Historical measurements and superseded states belong to `METRICS.md` and `engine
 ## Verified repository snapshot
 
 - Repository path: `C:\Users\User\Desktop\ElliottWaver`
-- Baseline branch/commit: `origin/main` at `fd0cc4cc1e106f1f5fdf964ca8f386d1447574b0` (81924 preflight)
-- Baseline tree: `594df32c0db7aaba9a825e567f07e714b6fa4390`
+- Accepted code baseline: local `main` and `origin/main` at `8ecf6dccc4ada7b7daaa948f873db5f6fcd222ff` (81926)
+- Accepted code tree: `6be296cb50f16411beabd719e9d230f1dbf3af20`
 - EP-DEF-11: officially completed (Pull Request #4 integrated)
 - DEF-GOV-001: completed (technical closure and post-merge verification)
 - EP-DEF-12: officially completed on main (`ed8514f657bbf1c2decb54a68ee3d2a03908b8bf`)
 - EP-DEF-13: officially completed on main (`890163e699a8a09d23ff001a971928831cadc1e5`)
 - Python environment: `.venv` (Python 3.12.10)
-- Working tree at 81924 preflight: exactly two corrected tracked files; known untracked legacy entries retained. Index empty.
+- Working tree at 81926 completion: no tracked edits, empty index; 21 known untracked status entries retained. 81927 prepares only four documentation files.
 - EP15: officially completed on main.
-- EP16: technically and visually accepted locally; integration pending.
+- EP16: technically and visually accepted, integrated on main, post-merge CI and local synchronization PASS; formal documentation closure pending.
 
 ## Latest verified quality snapshot
 
+### 2026-12-12 (81925/81926 verified code acceptance)
+
+- EP16 code acceptance: local technical and visual acceptance complete; PR #10 merged on 2026-12-12 at 16:48:16 UTC under PO approval 81925.
+- Accepted code baseline (not a future documentation commit): main `8ecf6dccc4ada7b7daaa948f873db5f6fcd222ff`; tree `6be296cb50f16411beabd719e9d230f1dbf3af20`, identical to feature `6446540a642cf515cc21afc994230114cd13c83d`. First parent `fd0cc4cc1e106f1f5fdf964ca8f386d1447574b0`; second parent the accepted feature SHA. Feature branch retained.
+- GitHub Actions matrix: PR run [48999314241](https://github.com/zoran-jpg/ElliottWaver/actions/runs/48999314241) 4/4 success; main push run [48999784368](https://github.com/zoran-jpg/ElliottWaver/actions/runs/48999784368) 4/4 success. Both quality and wheel-smoke on Ubuntu/Windows, Python 3.12. These results belong to the accepted code baseline, not to the subsequent documentation delta.
+- Local 81922: 637/637 tests, 92.35% coverage, 6/6 gates, 32/32 targeted S/R; 81923: original TM01-TM10, RT01-RT12, visual 3/3 accepted within tested scope; 108/108 isolated geometry comparisons (81921). 81924 governance tests 3/3.
+- 81926: PASS_LOCAL_MAIN_SYNC, 9.781 s, local main and origin/main match the accepted main SHA/tree, empty index, no tracked edits before 81927. 194 tracked files, 21 untracked status entries, 212 regular files compared byte-for-byte; 10 worktree registrations retained (9 other registrations). Nested worktree directories checked as entries/registrations, not recursively hashed. Historical protected SHA256 13/13 and practice CSV 5/5 matched before and after; no new baseline.
+- EP16 official documentation closure is pending integration and Product Owner review of 81927. This preparation authorizes four documentation files only, no commit/push/PR/merge. Targeted governance test evidence from 81927 must be reviewed separately; no new result is claimed here. The full code gates are retained from 81922 and PR/main CI, not rerun locally for this docs-only preparation per PO 81927. PROJECT_MANIFEST.md requires full quality gates before package completion; reconcile that requirement through separately approved CI for the documentation delta and PO review before formal closure. No permanent governance exception is declared.
+- Closure rule for this record: once the exact validated documentation delta is integrated, its applicable CI accepted, and the Product Owner confirms formal closure, EP16 is officially completed without requiring another status-only commit. Until that event, Chapter 01 official progress remains 6/8 (75%); on confirmed closure it becomes 7/8 (87.5%). EP17 remains blocked until closure and separate PO specification/approval. Roadmap V3.0 scope, budgets and sequence unchanged. No system-wide look-ahead or real-market-data validation claim.
+
+## Historical snapshots (superseded where applicable)
+
 ### 2026-12-12 (81924, pre-commit acceptance snapshot)
+
+- Historical EP15 main baseline: `fd0cc4cc1e106f1f5fdf964ca8f386d1447574b0`; tree `594df32c0db7aaba9a825e567f07e714b6fa4390`. Working tree at 81924 preflight: exactly two corrected tracked files; known untracked legacy entries retained. Index empty.
 
 - EP16: technically and visually accepted for the verified local scope (81922/81923); GitHub integration, PR CI and post-merge acceptance pending.
 - 2026-12-12: 637/637 tests, 92.35% coverage, six local gates PASS; 32/32 targeted S/R cases. Python 3.12.10, pytest 8.4.2. Previous 618/92.22% is historical.
@@ -32,8 +46,6 @@ Historical measurements and superseded states belong to `METRICS.md` and `engine
 - PO 81924 authorizes exactly two code/test and four documentation paths, local commit/push and PR creation; no merge or EP17. PR CI expected: quality and wheel-smoke, Ubuntu and Windows (4 jobs). No CI success claimed yet.
 - GitHub Actions matrix pending; no merge approval.
 - Pre-commit feature HEAD: `6c5ca5ee105eeeaebc4486f367f68d404ec7bcb2`.
-
-## Historical snapshots (superseded where applicable)
 
 ### 2026-11-29 (EP16 documentation and final preflight closure)
 
@@ -165,7 +177,7 @@ Historical measurements and superseded states belong to `METRICS.md` and `engine
 
 - EP-DEF-11 closure baseline remains accepted with successful feature/main CI evidence.
 - DEF-GOV-001 synchronization is completed and post-merge verified.
-- GitHub Actions Linux/Windows matrix execution for the upcoming release path remains pending.
+- EP16 PR and main GitHub Actions Linux/Windows matrix execution: 4/4 PASS each for the accepted code baseline. The upcoming release path and subsequent documentation integration gates remain pending where applicable.
 
 ## Next action
 

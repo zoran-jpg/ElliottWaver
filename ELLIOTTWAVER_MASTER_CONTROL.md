@@ -1,19 +1,28 @@
 ELLIOTTWAVER — MASTER CONTROL
 Version: 1.0
 Erstellt: 2026-11-20
-Status: Steuerungsgrundlage; DEF-GOV-001 abgeschlossen, EP-DEF-14 offiziell abgeschlossen, EP15 offiziell abgeschlossen, EP16 technisch und visuell akzeptiert (Git-Integration und Post-Merge-Abnahme ausstehend)
+Status: Steuerungsgrundlage; DEF-GOV-001 abgeschlossen, EP-DEF-14 offiziell abgeschlossen, EP15 offiziell abgeschlossen, EP16 technisch und visuell abgenommen, in main integriert und lokal synchronisiert (formaler Dokumentationsabschluss ausstehend)
 Gültigkeit: Verbindlicher Arbeitsauftrag für GitHub Copilot im ElliottWaver-Repository.
 Hinweis: Historische Implementierungs- und Testergebnisse sind Berichte, keine aktuelle Repository-Verifikation.
 0. Schnellstart für Copilot
 Rolle: Senior Implementation Engineer. Lies diese Datei vollständig, prüfe die bestehenden Repository-Regeln (insbesondere .github/copilot-instructions.md) und befolge die strengere Sicherheitsregel bei Konflikten. Arbeite nur am ausdrücklich freigegebenen Paket.
 
-Aktuell freigegeben: 81924 — EP16 Final Git Integration (kein Merge, kein EP17).
-Vorheriges Paket: 81923 — Final Acceptance (technische und visuelle Abnahme).
+Aktuell freigegeben: 81927 — EP16 Official Documentation Closure (nur vier Dokumente; kein Commit, Push, PR, Merge oder EP17).
+Vorheriges Paket: 81926 — Local Main Synchronisation, PASS.
 Startbedingung: Implementierungsfreigabe liegt vor; Git-Schreiboperationen bleiben separat genehmigungspflichtig.
 
 Nach jedem Paket: Prüfergebnisse in engineering/HANDOVER.md dokumentieren, Änderungen und offene Risiken offenlegen, dann STOPP. Keine Folgepakete oder Commits ohne gesonderte Freigabe.
 
-Aktualisierung 2026-12-12 (81924, Stand vor Abschlusscommit):
+Aktualisierung 2026-12-12 (81927, Abschlussdokumentation in Vorbereitung):
+- EP16 code acceptance: local technical and visual acceptance complete; PR #10 merged on 2026-12-12 at 16:48:16 UTC under PO approval 81925.
+- Accepted code baseline (not a future documentation commit): main `8ecf6dccc4ada7b7daaa948f873db5f6fcd222ff`; tree `6be296cb50f16411beabd719e9d230f1dbf3af20`, identical to feature `6446540a642cf515cc21afc994230114cd13c83d`. First parent `fd0cc4cc1e106f1f5fdf964ca8f386d1447574b0`; second parent the accepted feature SHA. Feature branch retained.
+- GitHub Actions matrix: PR run [48999314241](https://github.com/zoran-jpg/ElliottWaver/actions/runs/48999314241) 4/4 success; main push run [48999784368](https://github.com/zoran-jpg/ElliottWaver/actions/runs/48999784368) 4/4 success. Both quality and wheel-smoke on Ubuntu/Windows, Python 3.12. These results belong to the accepted code baseline, not to the subsequent documentation delta.
+- Local 81922: 637/637 tests, 92.35% coverage, 6/6 gates, 32/32 targeted S/R; 81923: original TM01-TM10, RT01-RT12, visual 3/3 accepted within tested scope; 108/108 isolated geometry comparisons (81921). 81924 governance tests 3/3.
+- 81926: PASS_LOCAL_MAIN_SYNC, 9.781 s, local main and origin/main match the accepted main SHA/tree, empty index, no tracked edits before 81927. 194 tracked files, 21 untracked status entries, 212 regular files compared byte-for-byte; 10 worktree registrations retained (9 other registrations). Nested worktree directories checked as entries/registrations, not recursively hashed. Historical protected SHA256 13/13 and practice CSV 5/5 matched before and after; no new baseline.
+- EP16 official documentation closure is pending integration and Product Owner review of 81927. This preparation authorizes four documentation files only, no commit/push/PR/merge. Targeted governance test evidence from 81927 must be reviewed separately; no new result is claimed here. The full code gates are retained from 81922 and PR/main CI, not rerun locally for this docs-only preparation per PO 81927. PROJECT_MANIFEST.md requires full quality gates before package completion; reconcile that requirement through separately approved CI for the documentation delta and PO review before formal closure. No permanent governance exception is declared.
+- Closure rule for this record: once the exact validated documentation delta is integrated, its applicable CI accepted, and the Product Owner confirms formal closure, EP16 is officially completed without requiring another status-only commit. Until that event, Chapter 01 official progress remains 6/8 (75%); on confirmed closure it becomes 7/8 (87.5%). EP17 remains blocked until closure and separate PO specification/approval. Roadmap V3.0 scope, budgets and sequence unchanged. No system-wide look-ahead or real-market-data validation claim.
+
+Historische Aktualisierung 2026-12-12 (81924, Stand vor Abschlusscommit; durch 81925/81926 ueberholt):
 - EP16: technically and visually accepted for the verified local scope (81922/81923); GitHub integration, PR CI and post-merge acceptance pending.
 - 2026-12-12: 637/637 tests, 92.35% coverage, six local gates PASS; 32/32 targeted S/R cases. Python 3.12.10, pytest 8.4.2. Previous 618/92.22% is historical.
 - Original TM01-TM10 and RT01-RT12 accepted within tested scenarios; 108/108 isolated EP15 S/R geometry comparisons; supplemental actual EP15 legacy selection/render limits 1, 3, 5 PASS.
