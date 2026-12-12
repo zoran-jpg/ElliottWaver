@@ -8,7 +8,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
-from typing import ClassVar, Protocol
+from typing import ClassVar, Protocol, TypedDict
 
 import pytest
 from tests.unit.application.forecast.test_forecast_engine import make_analysis_response
@@ -27,6 +27,7 @@ from elliottwaver.application.chart_contract import (
     ChartForecastScenario,
     ChartProjectionTarget,
     TimeframeChartData,
+    build_chart_data_contract,
 )
 from elliottwaver.application.forecast import ForecastEngine
 from elliottwaver.core.market import Symbol
@@ -41,6 +42,11 @@ from elliottwaver.domain.patterns import (
     detect_candlestick_patterns_with_temporal_confirmation,
 )
 from elliottwaver.infrastructure.market_data import CsvMarketDataProvider
+from elliottwaver.interfaces.chart_tk import (
+    ChartViewport,
+    _select_visible_support_resistance_zones,
+    build_chart_render_model,
+)
 from elliottwaver.interfaces.desktop_tk import (
     AnalysisDesktopTkApp,
     CsvAnalysisRequestSpec,
@@ -61,6 +67,205 @@ from elliottwaver.interfaces.desktop_tk import (
 
 def _write_csv(path: Path, content: str) -> None:
     path.write_text(content.strip() + "\n", encoding="utf-8")
+
+
+class _VisibleZoneSnapshot(TypedDict):
+    zone_type: str
+    lower_price: str
+    upper_price: str
+    touch_count: int
+    pivot_ids: tuple[str, ...]
+    available_at: datetime | None
+
+
+def _visible_zone_snapshot_from_csv(
+    *,
+    csv_path: Path,
+    as_of: datetime,
+) -> tuple[AnalysisApplicationResult, tuple[_VisibleZoneSnapshot, ...], int]:
+    result = run_analysis_from_csv(csv_path, as_of=as_of)
+    contract = build_chart_data_contract(result)
+    timeframe = contract.timeframe_data[0]
+    viewport = ChartViewport.initial(total_candles=len(timeframe.candles), visible_count=120)
+
+    model = build_chart_render_model(
+        candles=timeframe.candles,
+        width=1200,
+        height=700,
+        viewport=viewport,
+        swings=timeframe.swings,
+        pivots=timeframe.pivots,
+        selected_waves=timeframe.selected_waves,
+        support_resistance_zones=timeframe.support_resistance_zones,
+        candlestick_patterns=timeframe.candlestick_patterns,
+        forecast_scenarios=contract.forecast_scenarios,
+        fibonacci_projections=contract.fibonacci_projections,
+        effective_as_of=timeframe.effective_as_of,
+    )
+
+    ordered_candles = tuple(sorted(timeframe.candles, key=lambda candle: candle.opened_at))
+    visible_candles = ordered_candles[
+        viewport.start_index : min(
+            viewport.start_index + viewport.visible_count, len(ordered_candles)
+        )
+    ]
+    visible_zones = _select_visible_support_resistance_zones(
+        support_resistance_zones=timeframe.support_resistance_zones,
+        candles=visible_candles,
+        max_visible_support_zones=3,
+        max_visible_resistance_zones=3,
+        effective_as_of=timeframe.effective_as_of,
+    )
+
+    zone_snapshot = tuple(
+        _VisibleZoneSnapshot(
+            zone_type=zone.zone_type,
+            lower_price=str(zone.lower_price),
+            upper_price=str(zone.upper_price),
+            touch_count=zone.touch_count,
+            pivot_ids=zone.pivot_ids,
+            available_at=zone.available_at,
+        )
+        for zone in visible_zones
+    )
+    return result, zone_snapshot, len(model.support_resistance_zones)
+
+
+def _merge_regression_csv_lines(*, include_temporal_metadata: bool) -> str:
+    header = "symbol,timeframe,opened_at,open,high,low,close,volume"
+    if include_temporal_metadata:
+        header += ",closed_at,available_at,is_closed"
+
+    rows = (
+        (
+            "EURUSD,1h,2026-08-01T06:00:00Z,104,106,103,105,10",
+            "2026-08-01T07:00:00Z,2026-08-01T07:05:00Z,true",
+        ),
+        (
+            "EURUSD,1h,2026-08-01T07:00:00Z,103,105,100,102,10",
+            "2026-08-01T08:00:00Z,2026-08-01T08:05:00Z,true",
+        ),
+        (
+            "EURUSD,1h,2026-08-01T08:00:00Z,108,110,104,108,10",
+            "2026-08-01T09:00:00Z,2026-08-01T09:05:00Z,true",
+        ),
+        (
+            "EURUSD,1h,2026-08-01T09:00:00Z,104,107,101,103,10",
+            "2026-08-01T10:00:00Z,2026-08-01T10:00:00Z,true",
+        ),
+        (
+            "EURUSD,1h,2026-08-01T10:00:00Z,109,111,105,109,10",
+            "2026-08-01T11:00:00Z,2026-08-01T11:05:00Z,true",
+        ),
+        (
+            "EURUSD,1h,2026-08-01T11:00:00Z,103,106,99,102,10",
+            "2026-08-01T12:00:00Z,2026-08-01T12:00:00Z,true",
+        ),
+        (
+            "EURUSD,1h,2026-08-01T12:00:00Z,101,105,98,100,10",
+            "2026-08-01T13:00:00Z,2026-08-01T13:05:00Z,true",
+        ),
+    )
+
+    rendered_rows: list[str] = []
+    for base, temporal in rows:
+        rendered_rows.append(f"{base},{temporal}" if include_temporal_metadata else base)
+
+    return "\n".join((header, *rendered_rows))
+
+
+def test_merge_regression_csv_productive_path_before_exact_after_and_future_snapshot(
+    tmp_path: Path,
+) -> None:
+    csv_path = tmp_path / "merge_regression.csv"
+    _write_csv(csv_path, _merge_regression_csv_lines(include_temporal_metadata=True))
+
+    before_as_of = datetime(2026, 8, 1, 11, 59, 59, tzinfo=UTC)
+    merge_as_of = datetime(2026, 8, 1, 12, 0, 0, tzinfo=UTC)
+    after_as_of = datetime(2026, 8, 1, 12, 0, 1, tzinfo=UTC)
+
+    before_result, before_snapshot, before_render_count = _visible_zone_snapshot_from_csv(
+        csv_path=csv_path,
+        as_of=before_as_of,
+    )
+    exact_result, exact_snapshot, exact_render_count = _visible_zone_snapshot_from_csv(
+        csv_path=csv_path,
+        as_of=merge_as_of,
+    )
+    after_result, after_snapshot, after_render_count = _visible_zone_snapshot_from_csv(
+        csv_path=csv_path,
+        as_of=after_as_of,
+    )
+
+    extended_csv_path = tmp_path / "merge_regression_extended.csv"
+    extended_lines = (
+        _merge_regression_csv_lines(include_temporal_metadata=True)
+        + "\n"
+        + "\n".join(
+            (
+                "EURUSD,1h,2026-08-01T13:00:00Z,100,104,97,99,10,2026-08-01T14:00:00Z,2026-08-01T14:05:00Z,true",
+                "EURUSD,1h,2026-08-01T14:00:00Z,99,103,96,98,10,2026-08-01T15:00:00Z,2026-08-01T15:05:00Z,true",
+            )
+        )
+    )
+    _write_csv(extended_csv_path, extended_lines)
+    _, future_snapshot, future_render_count = _visible_zone_snapshot_from_csv(
+        csv_path=extended_csv_path,
+        as_of=merge_as_of,
+    )
+
+    assert before_result.analysis.timeframe_results[0].effective_as_of == before_as_of
+    assert exact_result.analysis.timeframe_results[0].effective_as_of == merge_as_of
+    assert after_result.analysis.timeframe_results[0].effective_as_of == after_as_of
+
+    before_resistance = next(zone for zone in before_snapshot if zone["zone_type"] == "resistance")
+    assert before_resistance["lower_price"] == "108"
+    assert before_resistance["upper_price"] == "110"
+    assert len(before_resistance["pivot_ids"]) == 1
+
+    exact_resistance = next(zone for zone in exact_snapshot if zone["zone_type"] == "resistance")
+    assert exact_resistance["lower_price"] == "108"
+    assert exact_resistance["upper_price"] == "111"
+    assert len(exact_resistance["pivot_ids"]) == 2
+    assert exact_resistance["touch_count"] == 2
+    assert exact_resistance["available_at"] == datetime(2026, 8, 1, 12, 0, tzinfo=UTC)
+
+    after_resistance = next(zone for zone in after_snapshot if zone["zone_type"] == "resistance")
+    assert after_resistance == exact_resistance
+
+    assert exact_render_count > 0
+    assert any(
+        zone["zone_type"] == "resistance" and zone["touch_count"] == 2 for zone in exact_snapshot
+    )
+    assert before_render_count > 0
+    assert after_render_count > 0
+
+    assert exact_snapshot
+    assert future_snapshot
+    assert future_snapshot == exact_snapshot
+    assert future_render_count == exact_render_count
+
+
+def test_merge_regression_without_temporal_metadata_stays_unknown_in_causal_mode(
+    tmp_path: Path,
+) -> None:
+    csv_path = tmp_path / "merge_regression_nometa.csv"
+    _write_csv(csv_path, _merge_regression_csv_lines(include_temporal_metadata=False))
+
+    as_of = datetime(2026, 8, 1, 12, 0, tzinfo=UTC)
+    result = run_analysis_from_csv(csv_path, as_of=as_of)
+
+    timeframe = result.analysis.timeframe_results[0]
+    assert timeframe.request.as_of == as_of
+    assert timeframe.effective_as_of == as_of
+    assert timeframe.temporal_records == ()
+    assert timeframe.candles == ()
+    assert timeframe.prepared_swings == ()
+    assert result.analysis.stage.value == "market_data"
+
+    presentation = present_csv_analysis(csv_path, as_of=as_of)
+    assert presentation.chart_data is None
+    assert presentation.status == "Analyse abgeschlossen - Teilergebnisse verfuegbar"
 
 
 def test_infer_request_spec_from_csv_derives_symbol_timeframe_and_range(tmp_path: Path) -> None:
@@ -244,8 +449,10 @@ def test_format_analysis_overview_includes_causal_scope_note() -> None:
             replace(
                 timeframe_result,
                 causal_output_scope_note=(
-                    "Candlestick patterns and support/resistance are currently geometric outputs "
-                    "and are not yet causality-constrained."
+                    "Support/resistance geometry is unchanged. In causal mode, zone "
+                    "visibility is time-confirmed per the EP16 contract; missing "
+                    "availability metadata remains explicitly unconfirmed. This is not "
+                    "a system-wide causality claim."
                 ),
             ),
         ),
@@ -279,7 +486,25 @@ def test_format_analysis_overview_shows_mode_and_effective_as_of_and_scope_hint(
     assert "Effektives as_of (UTC): 2026-07-21T07:00:00Z" in overview
     assert "Candlestick-Patterns zeigen je nach Verfugbarkeit" in overview
     assert "confirmed/pending/unknown" in overview
-    assert "Support/Resistance-Zonen bleiben explizit geometrisch" in overview
+    assert "Support/Resistance-Zonen bleiben geometrisch" in overview
+    assert "gemass EP16-Vertrag angezeigt" in overview
+    assert "Fehlende Verfugbarkeitsmetadaten" in overview
+    assert "Keine systemweite Kausalitaetsbehauptung" in overview
+
+
+def test_format_analysis_overview_shows_legacy_support_resistance_status_hint() -> None:
+    analysis = make_analysis_response(
+        selected_wave=make_selected_wave_candidate(score_percent="90"),
+        confluence_percent="80",
+    )
+    forecast = ForecastEngine().generate(analysis)
+    result = AnalysisApplicationResult(analysis=analysis, forecast=forecast)
+
+    overview = format_analysis_overview(result)
+
+    assert "Analysemodus: Legacy (ohne as_of)" in overview
+    assert "Legacy-Hinweis: Support/Resistance-Zonen sind geometrisch" in overview
+    assert "zeitliche Bestaetigung ist nicht nachgewiesen" in overview
 
 
 def test_format_analysis_overview_marks_unknown_effective_as_of_when_missing() -> None:

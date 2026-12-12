@@ -8,16 +8,52 @@ Historical measurements and superseded states belong to `METRICS.md` and `engine
 ## Verified repository snapshot
 
 - Repository path: `C:\Users\User\Desktop\ElliottWaver`
-- Baseline branch/commit: `origin/main` at `890163e699a8a09d23ff001a971928831cadc1e5`
-- Baseline tree: `c7d73e29684b703ecba988b91890efc00c9c90d8`
+- Baseline branch/commit: `origin/main` at `fd0cc4cc1e106f1f5fdf964ca8f386d1447574b0` (81924 preflight)
+- Baseline tree: `594df32c0db7aaba9a825e567f07e714b6fa4390`
 - EP-DEF-11: officially completed (Pull Request #4 integrated)
 - DEF-GOV-001: completed (technical closure and post-merge verification)
 - EP-DEF-12: officially completed on main (`ed8514f657bbf1c2decb54a68ee3d2a03908b8bf`)
 - EP-DEF-13: officially completed on main (`890163e699a8a09d23ff001a971928831cadc1e5`)
 - Python environment: `.venv` (Python 3.12.10)
-- Working tree: dirty (pre-existing and in-progress package changes)
+- Working tree at 81924 preflight: exactly two corrected tracked files; known untracked legacy entries retained. Index empty.
+- EP15: officially completed on main.
+- EP16: technically and visually accepted locally; integration pending.
 
 ## Latest verified quality snapshot
+
+### 2026-12-12 (81924, pre-commit acceptance snapshot)
+
+- EP16: technically and visually accepted for the verified local scope (81922/81923); GitHub integration, PR CI and post-merge acceptance pending.
+- 2026-12-12: 637/637 tests, 92.35% coverage, six local gates PASS; 32/32 targeted S/R cases. Python 3.12.10, pytest 8.4.2. Previous 618/92.22% is historical.
+- Original TM01-TM10 and RT01-RT12 accepted within tested scenarios; 108/108 isolated EP15 S/R geometry comparisons; supplemental actual EP15 legacy selection/render limits 1, 3, 5 PASS.
+- Historical protection 81844: 13/13 SHA256 matches and 5/5 practice CSV matches before/after 81922. No new baseline.
+- Visual regression: 3/3 accepted for the protected EP16_Merge_Praxistest.csv on 2026-12-12. Screenshots corroborate zones; exact contacts and timestamps are from 81923.
+- EP17, system-wide look-ahead validation and RMDV real market-data validation remain pending; Roadmap V3.0 scope and order unchanged.
+- PO 81924 authorizes exactly two code/test and four documentation paths, local commit/push and PR creation; no merge or EP17. PR CI expected: quality and wheel-smoke, Ubuntu and Windows (4 jobs). No CI success claimed yet.
+- GitHub Actions matrix pending; no merge approval.
+- Pre-commit feature HEAD: `6c5ca5ee105eeeaebc4486f367f68d404ec7bcb2`.
+
+## Historical snapshots (superseded where applicable)
+
+### 2026-11-29 (EP16 documentation and final preflight closure)
+
+- Endmark verified: `ENDE-EP16-DP-81854`.
+- Branch/head at preflight: `feature/ep16-causal-sr-impl-81842` / `fd0cc4cc1e106f1f5fdf964ca8f386d1447574b0`.
+- Index status: empty.
+- EP15: officially completed (documentation/governance closure).
+- EP16: technically accepted.
+- EP16 visual end-acceptance and git integration: pending.
+- Accepted EP16 quality baseline retained: 618 tests passed, 92.22% coverage, 6/6 gates PASS.
+- Integrity recheck against original 81844 protected set: 13/13 MATCH.
+- CSV verification:
+  - `engineering/testdata/ep14_df_temporal_swing_e2e_100.csv` matches 81838 baseline.
+  - `engineering/testdata/EP15_Praxistest.csv` matches 81838 baseline.
+  - `engineering/testdata/EP16_Merge_Praxistest.csv` SHA256 matches expected `1da7a817fb1cd3d431ff97c8856e922aa9aad2f10c52d65ad7090dc7f445bea0`.
+  - `engineering/testdata/EP16_Praxistest.csv` hashed separately and excluded from the 81838 pair check.
+- Terminal failure review retained: last reproducible exit-code-1 root cause was missing `rg` in PowerShell PATH (command-not-found), not a product defect.
+- Merge proof status: deterministic merge-regression assertions for before/exact/after merge and fixed-as_of future-snapshot invariance are present and validated in tests.
+- Scope boundary retained: no system-wide causality claim is made; evidence is limited to the verified EP16 path and declared contracts.
+- Unfiltered working-tree diff remains constrained to the 10 approved code/test paths.
 
 ### 2026-11-29 (EP15 documentation and preflight closure)
 

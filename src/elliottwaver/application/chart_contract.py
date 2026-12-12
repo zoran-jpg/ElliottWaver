@@ -124,6 +124,7 @@ class ChartSupportResistanceZone:
     first_timestamp: datetime
     last_timestamp: datetime
     pivot_ids: tuple[str, ...]
+    available_at: datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -156,6 +157,7 @@ class TimeframeChartData:
     support_resistance_zones: tuple[ChartSupportResistanceZone, ...] = ()
     candlestick_patterns: tuple[ChartCandlestickPattern, ...] = ()
     selected_waves: tuple[ChartWave, ...] = ()
+    effective_as_of: datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -251,6 +253,7 @@ def _map_timeframe_result(timeframe_result: TimeframeAnalysisResult) -> Timefram
         support_resistance_zones=support_resistance_zones,
         candlestick_patterns=candlestick_patterns,
         selected_waves=selected_waves,
+        effective_as_of=timeframe_result.effective_as_of,
     )
 
 
@@ -312,9 +315,20 @@ def _map_support_resistance_zones(
     *,
     timeframe_result: TimeframeAnalysisResult,
 ) -> tuple[ChartSupportResistanceZone, ...]:
+    temporal_semantics_by_opened_at = (
+        {
+            record.candle.opened_at: record.temporal_semantics
+            for record in timeframe_result.temporal_records
+        }
+        if timeframe_result.effective_as_of is not None
+        else None
+    )
     zones = derive_support_resistance_zones(
         candles=timeframe_result.candles,
         swings=timeframe_result.prepared_swings,
+        temporal_semantics_by_opened_at=temporal_semantics_by_opened_at,
+        as_of=timeframe_result.effective_as_of,
+        prefix_available_at_lower_bound=timeframe_result.pattern_confirmation_lower_bound,
     )
     return tuple(
         ChartSupportResistanceZone(
@@ -324,6 +338,7 @@ def _map_support_resistance_zones(
             touch_count=zone.touch_count,
             first_timestamp=zone.first_timestamp,
             last_timestamp=zone.last_timestamp,
+            available_at=zone.available_at,
             pivot_ids=zone.pivot_ids,
         )
         for zone in zones

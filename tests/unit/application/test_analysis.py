@@ -985,6 +985,9 @@ def test_analyze_timeframe_service_uses_causal_pipeline_when_as_of_is_set() -> N
     assert result.effective_as_of == make_timeframe(5)
     assert result.pattern_confirmation_lower_bound == make_timeframe(2)
     assert result.causal_output_scope_note is not None
+    assert "Support/resistance geometry is unchanged" in result.causal_output_scope_note
+    assert "missing availability metadata" in result.causal_output_scope_note
+    assert "not a system-wide causality claim" in result.causal_output_scope_note
 
 
 def test_analyze_timeframe_service_passes_no_prefix_lower_bound_without_tail_slice() -> None:

@@ -730,6 +730,299 @@ def test_build_chart_data_contract_uses_cumulative_prefix_without_lower_bound() 
     assert patterns[0].confirmed_at == delayed_prefix_available_at
 
 
+def test_build_chart_data_contract_maps_support_resistance_available_at_from_causal_swing() -> None:
+    result = _build_chart_ready_result()
+    timeframe = result.analysis.timeframe_results[0]
+    as_of = datetime(2026, 7, 22, 3, 0, tzinfo=UTC)
+
+    symbol = Symbol("EURUSD")
+    one_hour = MarketTimeframe.ONE_HOUR
+    candles = (
+        Candle(
+            symbol=symbol,
+            timeframe=one_hour,
+            opened_at=datetime(2026, 7, 22, 0, 0, tzinfo=UTC),
+            open=Price.parse("100"),
+            high=Price.parse("110"),
+            low=Price.parse("95"),
+            close=Price.parse("105"),
+            volume=Decimal("10"),
+        ),
+        Candle(
+            symbol=symbol,
+            timeframe=one_hour,
+            opened_at=datetime(2026, 7, 22, 1, 0, tzinfo=UTC),
+            open=Price.parse("106"),
+            high=Price.parse("115"),
+            low=Price.parse("104"),
+            close=Price.parse("112"),
+            volume=Decimal("12"),
+        ),
+    )
+    low = Pivot(
+        id=EntityId.parse("12345678-1234-5678-1234-567899999971"),
+        symbol=symbol,
+        timeframe=one_hour,
+        timestamp=candles[0].opened_at,
+        price=Price.parse("95"),
+        pivot_type=PivotType.LOW,
+        confirmed_at=datetime(2026, 7, 22, 1, 5, tzinfo=UTC),
+    )
+    high = Pivot(
+        id=EntityId.parse("12345678-1234-5678-1234-567899999972"),
+        symbol=symbol,
+        timeframe=one_hour,
+        timestamp=candles[1].opened_at,
+        price=Price.parse("115"),
+        pivot_type=PivotType.HIGH,
+        confirmed_at=datetime(2026, 7, 22, 2, 7, tzinfo=UTC),
+    )
+    swing_confirmed_at = datetime(2026, 7, 22, 2, 20, tzinfo=UTC)
+    swings = (
+        Swing(
+            id=EntityId.parse("12345678-1234-5678-1234-567899999973"),
+            start_pivot=low,
+            end_pivot=high,
+            confirmed_at=swing_confirmed_at,
+        ),
+    )
+    temporal_records = (
+        TemporalCandleRecord(
+            candle=candles[0],
+            temporal_semantics=CandleTemporalSemantics(
+                opened_at=candles[0].opened_at,
+                closed_at=datetime(2026, 7, 22, 1, 0, tzinfo=UTC),
+                available_at=datetime(2026, 7, 22, 1, 5, tzinfo=UTC),
+                is_closed=True,
+            ),
+        ),
+        TemporalCandleRecord(
+            candle=candles[1],
+            temporal_semantics=CandleTemporalSemantics(
+                opened_at=candles[1].opened_at,
+                closed_at=datetime(2026, 7, 22, 2, 0, tzinfo=UTC),
+                available_at=datetime(2026, 7, 22, 2, 7, tzinfo=UTC),
+                is_closed=True,
+            ),
+        ),
+    )
+    analysis = replace(
+        result.analysis,
+        timeframe_results=(
+            replace(
+                timeframe,
+                candles=candles,
+                prepared_swings=swings,
+                temporal_records=temporal_records,
+                request=replace(timeframe.request, as_of=as_of),
+                effective_as_of=as_of,
+                pattern_confirmation_lower_bound=None,
+            ),
+        ),
+    )
+
+    contract = build_chart_data_contract(
+        AnalysisApplicationResult(analysis=analysis, forecast=result.forecast)
+    )
+
+    zones = contract.timeframe_data[0].support_resistance_zones
+    assert len(zones) == 2
+    assert all(zone.available_at == swing_confirmed_at for zone in zones)
+
+
+def test_build_chart_data_contract_applies_prefix_lower_bound_to_support_resistance() -> None:
+    result = _build_chart_ready_result()
+    timeframe = result.analysis.timeframe_results[0]
+    as_of = datetime(2026, 7, 22, 3, 0, tzinfo=UTC)
+
+    symbol = Symbol("EURUSD")
+    one_hour = MarketTimeframe.ONE_HOUR
+    candles = (
+        Candle(
+            symbol=symbol,
+            timeframe=one_hour,
+            opened_at=datetime(2026, 7, 22, 0, 0, tzinfo=UTC),
+            open=Price.parse("100"),
+            high=Price.parse("110"),
+            low=Price.parse("95"),
+            close=Price.parse("105"),
+            volume=Decimal("10"),
+        ),
+        Candle(
+            symbol=symbol,
+            timeframe=one_hour,
+            opened_at=datetime(2026, 7, 22, 1, 0, tzinfo=UTC),
+            open=Price.parse("106"),
+            high=Price.parse("115"),
+            low=Price.parse("104"),
+            close=Price.parse("112"),
+            volume=Decimal("12"),
+        ),
+    )
+    low = Pivot(
+        id=EntityId.parse("12345678-1234-5678-1234-567899999974"),
+        symbol=symbol,
+        timeframe=one_hour,
+        timestamp=candles[0].opened_at,
+        price=Price.parse("95"),
+        pivot_type=PivotType.LOW,
+        confirmed_at=datetime(2026, 7, 22, 1, 5, tzinfo=UTC),
+    )
+    high = Pivot(
+        id=EntityId.parse("12345678-1234-5678-1234-567899999975"),
+        symbol=symbol,
+        timeframe=one_hour,
+        timestamp=candles[1].opened_at,
+        price=Price.parse("115"),
+        pivot_type=PivotType.HIGH,
+        confirmed_at=datetime(2026, 7, 22, 2, 7, tzinfo=UTC),
+    )
+    swings = (
+        Swing(
+            id=EntityId.parse("12345678-1234-5678-1234-567899999976"),
+            start_pivot=low,
+            end_pivot=high,
+            confirmed_at=datetime(2026, 7, 22, 2, 10, tzinfo=UTC),
+        ),
+    )
+    lower_bound = datetime(2026, 7, 22, 2, 30, tzinfo=UTC)
+    temporal_records = tuple(
+        TemporalCandleRecord(
+            candle=candle,
+            temporal_semantics=CandleTemporalSemantics(
+                opened_at=candle.opened_at,
+                closed_at=candle.opened_at + timedelta(hours=1),
+                available_at=candle.opened_at + timedelta(hours=1, minutes=5),
+                is_closed=True,
+            ),
+        )
+        for candle in candles
+    )
+    analysis = replace(
+        result.analysis,
+        timeframe_results=(
+            replace(
+                timeframe,
+                candles=candles,
+                prepared_swings=swings,
+                temporal_records=temporal_records,
+                request=replace(timeframe.request, as_of=as_of),
+                effective_as_of=as_of,
+                pattern_confirmation_lower_bound=lower_bound,
+            ),
+        ),
+    )
+
+    contract = build_chart_data_contract(
+        AnalysisApplicationResult(analysis=analysis, forecast=result.forecast)
+    )
+
+    zones = contract.timeframe_data[0].support_resistance_zones
+    assert len(zones) == 2
+    assert all(zone.available_at == lower_bound for zone in zones)
+
+
+@pytest.mark.parametrize("maximum_candles", [None, 1])
+def test_build_chart_data_contract_applies_prefix_lower_bound_independent_of_maximum_candles(
+    maximum_candles: int | None,
+) -> None:
+    result = _build_chart_ready_result()
+    timeframe = result.analysis.timeframe_results[0]
+    as_of = datetime(2026, 7, 22, 3, 0, tzinfo=UTC)
+
+    symbol = Symbol("EURUSD")
+    one_hour = MarketTimeframe.ONE_HOUR
+    candles = (
+        Candle(
+            symbol=symbol,
+            timeframe=one_hour,
+            opened_at=datetime(2026, 7, 22, 0, 0, tzinfo=UTC),
+            open=Price.parse("100"),
+            high=Price.parse("110"),
+            low=Price.parse("95"),
+            close=Price.parse("105"),
+            volume=Decimal("10"),
+        ),
+        Candle(
+            symbol=symbol,
+            timeframe=one_hour,
+            opened_at=datetime(2026, 7, 22, 1, 0, tzinfo=UTC),
+            open=Price.parse("106"),
+            high=Price.parse("115"),
+            low=Price.parse("104"),
+            close=Price.parse("112"),
+            volume=Decimal("12"),
+        ),
+    )
+    low = Pivot(
+        id=EntityId.parse("12345678-1234-5678-1234-567899999981"),
+        symbol=symbol,
+        timeframe=one_hour,
+        timestamp=candles[0].opened_at,
+        price=Price.parse("95"),
+        pivot_type=PivotType.LOW,
+        confirmed_at=datetime(2026, 7, 22, 1, 5, tzinfo=UTC),
+    )
+    high = Pivot(
+        id=EntityId.parse("12345678-1234-5678-1234-567899999982"),
+        symbol=symbol,
+        timeframe=one_hour,
+        timestamp=candles[1].opened_at,
+        price=Price.parse("115"),
+        pivot_type=PivotType.HIGH,
+        confirmed_at=datetime(2026, 7, 22, 2, 7, tzinfo=UTC),
+    )
+    swings = (
+        Swing(
+            id=EntityId.parse("12345678-1234-5678-1234-567899999983"),
+            start_pivot=low,
+            end_pivot=high,
+            confirmed_at=datetime(2026, 7, 22, 2, 10, tzinfo=UTC),
+        ),
+    )
+    lower_bound = datetime(2026, 7, 22, 2, 30, tzinfo=UTC)
+    temporal_records = tuple(
+        TemporalCandleRecord(
+            candle=candle,
+            temporal_semantics=CandleTemporalSemantics(
+                opened_at=candle.opened_at,
+                closed_at=candle.opened_at + timedelta(hours=1),
+                available_at=candle.opened_at + timedelta(hours=1, minutes=5),
+                is_closed=True,
+            ),
+        )
+        for candle in candles
+    )
+
+    updated_request = replace(
+        timeframe.request,
+        as_of=as_of,
+        maximum_candles=maximum_candles,
+    )
+    analysis = replace(
+        result.analysis,
+        timeframe_results=(
+            replace(
+                timeframe,
+                candles=candles,
+                prepared_swings=swings,
+                temporal_records=temporal_records,
+                request=updated_request,
+                effective_as_of=as_of,
+                pattern_confirmation_lower_bound=lower_bound,
+            ),
+        ),
+    )
+
+    contract = build_chart_data_contract(
+        AnalysisApplicationResult(analysis=analysis, forecast=result.forecast)
+    )
+
+    zones = contract.timeframe_data[0].support_resistance_zones
+    assert zones
+    assert all(zone.available_at == lower_bound for zone in zones)
+
+
 def test_build_chart_data_contract_uses_effective_as_of_instead_of_request_as_of() -> None:
     result = _build_chart_ready_result()
     timeframe = result.analysis.timeframe_results[0]

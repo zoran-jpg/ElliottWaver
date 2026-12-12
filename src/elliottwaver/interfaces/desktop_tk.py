@@ -613,6 +613,10 @@ def format_analysis_overview(
 
     if requested_as_of is None:
         lines.append("Analysemodus: Legacy (ohne as_of)")
+        lines.append(
+            "Legacy-Hinweis: Support/Resistance-Zonen sind geometrisch; "
+            "zeitliche Bestaetigung ist nicht nachgewiesen."
+        )
     else:
         lines.append("Analysemodus: Kausal (explizites as_of)")
         lines.append(f"Angefragtes as_of (UTC): {_format_utc_datetime(requested_as_of)}")
@@ -621,8 +625,10 @@ def format_analysis_overview(
     if requested_as_of is not None:
         lines.append(
             "Kausalmodus-Hinweis: Candlestick-Patterns zeigen je nach Verfugbarkeit "
-            "confirmed/pending/unknown; "
-            "Support/Resistance-Zonen bleiben explizit geometrisch (nicht kausal)."
+            "confirmed/pending/unknown; Support/Resistance-Zonen bleiben geometrisch, "
+            "werden im Kausalmodus aber nur mit zeitlich bestaetigter Verfugbarkeit "
+            "gemass EP16-Vertrag angezeigt. Fehlende Verfugbarkeitsmetadaten werden "
+            "als unbestaetigt markiert. Keine systemweite Kausalitaetsbehauptung."
         )
 
     if analysis.issues:

@@ -1,29 +1,39 @@
 ELLIOTTWAVER — MASTER CONTROL
 Version: 1.0
 Erstellt: 2026-11-20
-Status: Steuerungsgrundlage; DEF-GOV-001 abgeschlossen, EP-DEF-14 offiziell abgeschlossen, EP15 technisch und visuell akzeptiert (Git-Integration ausstehend)
+Status: Steuerungsgrundlage; DEF-GOV-001 abgeschlossen, EP-DEF-14 offiziell abgeschlossen, EP15 offiziell abgeschlossen, EP16 technisch und visuell akzeptiert (Git-Integration und Post-Merge-Abnahme ausstehend)
 Gültigkeit: Verbindlicher Arbeitsauftrag für GitHub Copilot im ElliottWaver-Repository.
 Hinweis: Historische Implementierungs- und Testergebnisse sind Berichte, keine aktuelle Repository-Verifikation.
 0. Schnellstart für Copilot
 Rolle: Senior Implementation Engineer. Lies diese Datei vollständig, prüfe die bestehenden Repository-Regeln (insbesondere .github/copilot-instructions.md) und befolge die strengere Sicherheitsregel bei Konflikten. Arbeite nur am ausdrücklich freigegebenen Paket.
 
-Aktuell freigegeben: EP15-DP — Documentation and Preflight.
-Vorheriges Paket: EP15-PV — Final Productive Verification.
+Aktuell freigegeben: 81924 — EP16 Final Git Integration (kein Merge, kein EP17).
+Vorheriges Paket: 81923 — Final Acceptance (technische und visuelle Abnahme).
 Startbedingung: Implementierungsfreigabe liegt vor; Git-Schreiboperationen bleiben separat genehmigungspflichtig.
 
 Nach jedem Paket: Prüfergebnisse in engineering/HANDOVER.md dokumentieren, Änderungen und offene Risiken offenlegen, dann STOPP. Keine Folgepakete oder Commits ohne gesonderte Freigabe.
 
-Aktualisierung 2026-11-29 (EP15-DP Abschlussstand):
+Aktualisierung 2026-12-12 (81924, Stand vor Abschlusscommit):
+- EP16: technically and visually accepted for the verified local scope (81922/81923); GitHub integration, PR CI and post-merge acceptance pending.
+- 2026-12-12: 637/637 tests, 92.35% coverage, six local gates PASS; 32/32 targeted S/R cases. Python 3.12.10, pytest 8.4.2. Previous 618/92.22% is historical.
+- Original TM01-TM10 and RT01-RT12 accepted within tested scenarios; 108/108 isolated EP15 S/R geometry comparisons; supplemental actual EP15 legacy selection/render limits 1, 3, 5 PASS.
+- Historical protection 81844: 13/13 SHA256 matches and 5/5 practice CSV matches before/after 81922. No new baseline.
+- Visual regression: 3/3 accepted for the protected EP16_Merge_Praxistest.csv on 2026-12-12. Screenshots corroborate zones; exact contacts and timestamps are from 81923.
+- EP17, system-wide look-ahead validation and RMDV real market-data validation remain pending; Roadmap V3.0 scope and order unchanged.
+- PO 81924 authorizes exactly two code/test and four documentation paths, local commit/push and PR creation; no merge or EP17. PR CI expected: quality and wheel-smoke, Ubuntu and Windows (4 jobs). No CI success claimed yet.
+
+Historische Aktualisierung 2026-11-29 (EP16-DP Abschlussstand, durch 81924 ueberholt):
 - EP14 ist offiziell abgeschlossen.
-- EP15 ist technisch und visuell akzeptiert.
-- EP15 Merge/Git-Integration ist ausstehend.
-- Nachgewiesener Qualitätsstand EP15: 600 Tests, 92.24% Coverage, 6/6 Gates PASS, 5/5 Praxistests PASS.
-- Defekt- und Governance-Abschluss EP15: DEF-EP15-001 bis DEF-EP15-006 sowie GOV-EP15-001 geschlossen.
-- Kontext-/Prefix-Kausalität ist produktiv belegt; Confirmed-at-Korrektur fuer dragonfly_doji wurde von 08:05 UTC auf 11:30 UTC korrigiert.
-- Geometrische Regeln sind laut Review unveraendert.
-- Support/Resistance bleibt weiterhin nicht kausal.
+- EP15 ist offiziell abgeschlossen (Governance-/Dokumentationsabschluss erfolgt).
+- EP16 ist technisch akzeptiert.
+- EP16 visuelle Endabnahme und Git-Integration sind ausstehend.
+- Nachgewiesener Qualitätsstand EP16: 618 Tests, 92.22% Coverage, 6/6 Gates PASS.
+- Integritaetsstatus EP16: 13/13 Original-Sollhashes aus 81844 erneut MATCH.
+- CSV-Preflight: EP14/EP15 gegen 81838 MATCH; engineering/testdata/EP16_Merge_Praxistest.csv SHA256 MATCH (1da7a817fb1cd3d431ff97c8856e922aa9aad2f10c52d65ad7090dc7f445bea0).
+- Geometrische Regeln bleiben unveraendert; keine systemweite Kausalitaetsbehauptung.
+- Support/Resistance bleibt im Legacy-Scope geometrisch; kausale Sichtbarkeit/Verfuegbarkeit ist nur fuer den verifizierten EP16-Pfad nachgewiesen.
 - RMDV bleibt ohne echte Marktdatenvalidierung.
-- Prefix-Performance-Optimierung ist fuer EP17 vorzumerken.
+- Prefix-Performance-Optimierung bleibt als OPT-Folgepunkt fuer EP17 vorgemerkt.
 - Roadmap V3.0 bleibt unveraendert.
 
 Verbindliche Entwicklungsrichtlinien (OPT-81901/OPT-81902):

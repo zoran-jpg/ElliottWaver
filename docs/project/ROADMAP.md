@@ -49,13 +49,21 @@ It is a planning document, not a source of verified quality metrics.
   - Validation baseline: 576 tests, 92.22% coverage, 6/6 gates PASS, 6/6 practical tests PASS.
   - Scope guard retained: candlestick patterns and support/resistance remain geometric (not causality-constrained).
   - Governance notes: documented temporary gate/scope deviation with explicit corrective closure.
-- EP15: Technically and visually accepted (merge pending)
+- EP15: Officially completed
   - Scope: context/prefix causality hardening, productive verification, and documentation/preflight closure.
   - Defect/governance closure: DEF-EP15-001 to DEF-EP15-006 and GOV-EP15-001.
   - Validation baseline: 600 tests, 92.24% coverage, 6/6 gates PASS, 5/5 practical tests PASS.
   - Temporal correction retained: confirmation timestamp corrected from 08:05 UTC to 11:30 UTC in productive path.
   - Scope boundaries retained: geometric rules unchanged, support/resistance remains non-causal, RMDV without real market-data validation.
   - EP17 follow-up note: prefix-performance optimization remains planned.
+- EP16: Technically and visually accepted locally (81923); Git integration and post-merge acceptance pending
+  - Scope: causal SR hardening/reporting, merge-regression codification, final integrity completion, and documentation/preflight synchronization.
+  - Current local validation: 637 tests, 92.35% coverage, 6/6 gates PASS, TM01-TM10 and visual 3/3 accepted. Historical baseline: 618 tests, 92.22%.
+  - Integrity baseline: original 81844 protected hash set rechecked (13/13 MATCH).
+  - Practice-data verification: EP14/EP15 CSVs matched 81838; EP16 merge practice CSV matched expected SHA256.
+  - Known operational note: recent terminal exit-code-1 event traced to missing `rg` binary in PowerShell PATH.
+  - Scope boundary retained: no system-wide causality claim; evidence remains contract/path-specific.
+- EP17: Planned; blocked until EP16 official post-merge closure. System-wide causality validation and prefix performance follow-up.
 - EP-08+ and further strategic packages: Planned
   - To be activated only after explicit Product Owner approval.
 
@@ -66,4 +74,5 @@ It is a planning document, not a source of verified quality metrics.
 - Optimization directives 81901/81902 are binding implementation guardrails for all future packages and do not change Roadmap V3.0 scope.
 - EP-DEF-11 closure does not imply complete causal look-ahead safety for the full production chain.
 - EP-DEF-12 technical acceptance does not imply system-wide look-ahead freedom for the full production chain.
+- EP16 technical acceptance does not imply system-wide look-ahead freedom for the full production chain.
 - Productive temporal market-data integration, causal pivot/swing and support/resistance integration, and downstream causal analysis integration remain pending explicit packages.

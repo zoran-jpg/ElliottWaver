@@ -590,6 +590,157 @@ def test_build_chart_render_model_maps_support_resistance_zones_in_visible_range
     assert model.support_resistance_zones[0].label is None
 
 
+def test_build_chart_render_model_hides_zone_until_available_at_in_causal_mode() -> None:
+    candles = _candles()
+    viewport = ChartViewport.initial(total_candles=len(candles), visible_count=3)
+    zones = (
+        ChartSupportResistanceZone(
+            zone_type="support",
+            lower_price=Decimal("99"),
+            upper_price=Decimal("101"),
+            touch_count=2,
+            first_timestamp=datetime(2026, 7, 21, 0, 0, tzinfo=UTC),
+            last_timestamp=datetime(2026, 7, 21, 1, 0, tzinfo=UTC),
+            pivot_ids=("p1", "p3"),
+            available_at=datetime(2026, 7, 21, 3, 0, tzinfo=UTC),
+        ),
+    )
+
+    model = build_chart_render_model(
+        candles=candles,
+        width=900,
+        height=400,
+        viewport=viewport,
+        support_resistance_zones=zones,
+        effective_as_of=datetime(2026, 7, 21, 2, 0, tzinfo=UTC),
+    )
+
+    assert model.support_resistance_zones == ()
+
+
+def test_build_chart_render_model_hides_unknown_availability_in_causal_mode() -> None:
+    candles = _candles()
+    viewport = ChartViewport.initial(total_candles=len(candles), visible_count=3)
+    zones = (
+        ChartSupportResistanceZone(
+            zone_type="support",
+            lower_price=Decimal("99"),
+            upper_price=Decimal("101"),
+            touch_count=2,
+            first_timestamp=datetime(2026, 7, 21, 0, 0, tzinfo=UTC),
+            last_timestamp=datetime(2026, 7, 21, 1, 0, tzinfo=UTC),
+            pivot_ids=("p1",),
+            available_at=None,
+        ),
+    )
+
+    model = build_chart_render_model(
+        candles=candles,
+        width=900,
+        height=400,
+        viewport=viewport,
+        support_resistance_zones=zones,
+        effective_as_of=datetime(2026, 7, 21, 2, 0, tzinfo=UTC),
+    )
+
+    assert model.support_resistance_zones == ()
+
+
+def test_build_chart_render_model_keeps_legacy_visibility_fallback_for_unknown_availability() -> (
+    None
+):
+    candles = _candles()
+    viewport = ChartViewport.initial(total_candles=len(candles), visible_count=3)
+    zones = (
+        ChartSupportResistanceZone(
+            zone_type="support",
+            lower_price=Decimal("99"),
+            upper_price=Decimal("101"),
+            touch_count=2,
+            first_timestamp=datetime(2026, 7, 21, 0, 0, tzinfo=UTC),
+            last_timestamp=datetime(2026, 7, 21, 1, 0, tzinfo=UTC),
+            pivot_ids=("p1",),
+            available_at=None,
+        ),
+    )
+
+    model = build_chart_render_model(
+        candles=candles,
+        width=900,
+        height=400,
+        viewport=viewport,
+        support_resistance_zones=zones,
+        effective_as_of=None,
+    )
+
+    assert len(model.support_resistance_zones) == 1
+    assert model.support_resistance_zones[0].zone_type == "support"
+
+
+def test_build_chart_render_model_ranks_zones_without_future_price_in_causal_mode() -> None:
+    candles = (
+        ChartCandle(
+            opened_at=datetime(2026, 7, 21, 0, 0, tzinfo=UTC),
+            open_price=Decimal("100"),
+            high_price=Decimal("101"),
+            low_price=Decimal("99"),
+            close_price=Decimal("100"),
+        ),
+        ChartCandle(
+            opened_at=datetime(2026, 7, 21, 1, 0, tzinfo=UTC),
+            open_price=Decimal("95"),
+            high_price=Decimal("96"),
+            low_price=Decimal("94"),
+            close_price=Decimal("95"),
+        ),
+        ChartCandle(
+            opened_at=datetime(2026, 7, 21, 2, 0, tzinfo=UTC),
+            open_price=Decimal("110"),
+            high_price=Decimal("112"),
+            low_price=Decimal("109"),
+            close_price=Decimal("110"),
+        ),
+    )
+    viewport = ChartViewport.initial(total_candles=len(candles), visible_count=3)
+    zones = (
+        ChartSupportResistanceZone(
+            zone_type="support",
+            lower_price=Decimal("94"),
+            upper_price=Decimal("95"),
+            touch_count=1,
+            first_timestamp=datetime(2026, 7, 21, 0, 0, tzinfo=UTC),
+            last_timestamp=datetime(2026, 7, 21, 0, 0, tzinfo=UTC),
+            pivot_ids=("near-asof",),
+            available_at=datetime(2026, 7, 21, 0, 30, tzinfo=UTC),
+        ),
+        ChartSupportResistanceZone(
+            zone_type="support",
+            lower_price=Decimal("109"),
+            upper_price=Decimal("110"),
+            touch_count=1,
+            first_timestamp=datetime(2026, 7, 21, 0, 0, tzinfo=UTC),
+            last_timestamp=datetime(2026, 7, 21, 0, 0, tzinfo=UTC),
+            pivot_ids=("future-priced",),
+            available_at=datetime(2026, 7, 21, 0, 30, tzinfo=UTC),
+        ),
+    )
+
+    model = build_chart_render_model(
+        candles=candles,
+        width=900,
+        height=400,
+        viewport=viewport,
+        support_resistance_zones=zones,
+        max_visible_support_zones=1,
+        max_visible_resistance_zones=0,
+        effective_as_of=datetime(2026, 7, 21, 1, 0, tzinfo=UTC),
+    )
+
+    assert len(model.support_resistance_zones) == 1
+    assert model.support_resistance_zones[0].touch_count == 1
+    assert model.support_resistance_zones[0].y_top > 200.0
+
+
 def test_build_chart_render_model_limits_visible_zones_per_type_to_default_3() -> None:
     candles = _candles()
     viewport = ChartViewport.initial(total_candles=len(candles), visible_count=3)

@@ -728,8 +728,10 @@ class AnalyzeTimeframeService:
             effective_as_of=request.as_of,
             pattern_confirmation_lower_bound=prefix_available_at_lower_bound,
             causal_output_scope_note=(
-                "Candlestick patterns are causality-constrained; support/resistance "
-                "remains geometric and is not causality-constrained."
+                "Support/resistance geometry is unchanged. In causal mode, zone "
+                "visibility is time-confirmed per the EP16 contract; missing "
+                "availability metadata remains explicitly unconfirmed. This is not "
+                "a system-wide causality claim."
                 if request.as_of is not None
                 else None
             ),
