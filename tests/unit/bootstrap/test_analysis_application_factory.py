@@ -378,3 +378,43 @@ def test_multi_csv_requires_valid_utc_range_and_cutoff(
         build_multi_csv_analysis_application(
             csv_paths=synthetic_sources(tmp_path), start_time=start, end_time=end, as_of=cutoff
         )
+
+
+@pytest.mark.parametrize(
+    ("start", "end"),
+    [
+        (START, FOUR_CUTOFF - timedelta(minutes=10)),
+        (FOUR_CUTOFF, END),
+        (FOUR_CUTOFF + timedelta(hours=1), END),
+    ],
+)
+def test_multi_csv_rejects_request_without_overlap(
+    tmp_path: Path, start: datetime, end: datetime
+) -> None:
+    with pytest.raises(DomainError, match="requested UTC range"):
+        build_multi_csv_analysis_application(
+            csv_paths=synthetic_sources(tmp_path), start_time=start, end_time=end, as_of=END
+        )
+
+
+def test_partial_overlap_keeps_bounds_and_inclusive_open_filter(tmp_path: Path) -> None:
+    start = FOUR_CUTOFF - timedelta(minutes=11)
+    end = FOUR_CUTOFF - timedelta(minutes=5)
+    app, request = build_multi_csv_analysis_application(
+        csv_paths=synthetic_sources(tmp_path),
+        start_time=start,
+        end_time=end,
+        as_of=FOUR_CUTOFF,
+        maximum_candles=1,
+    )
+    assert (request.start_time, request.end_time) == (start, end)
+    assert all(
+        (part.start_time, part.end_time) == (start, end) for part in request.timeframe_requests
+    )
+    results = app.run_with_optional_forecast(request).analysis.timeframe_results
+    assert len(results) == 4
+    for item in results:
+        if item.timeframe is MarketTimeframe.FIVE_MINUTES:
+            assert tuple(candle.opened_at for candle in item.candles) == (end,)
+        else:
+            assert not item.candles

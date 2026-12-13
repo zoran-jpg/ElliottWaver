@@ -2214,3 +2214,20 @@ Die synthetischen Kontrollen in den Provider- und Bootstrap-Tests prüfen unter
 anderem Dateitausch, Zukunftserweiterung und leere Stichtagsergebnisse.
 Keine Echtmarktvalidierung, Aggregation oder Änderung der UI und Forecast-Regeln.
 Prüfprotokoll und Integritätswerte stehen in der Auftragszentrale unter P1-01 R1.
+
+### SLOBODA-P1-01 R1-K2 — Gemeinsame Zeitspanne
+
+Für jede vorhandene Kerze gilt zur Strukturprüfung das halboffene Intervall
+`[opened_at, opened_at + Dauer)` mit 5, 15, 60 oder 240 Minuten. Die vier
+Quellen müssen sich für eine positive Dauer überschneiden. Der Bootstrap
+prüft nach der UTC-Validierung am selben Snapshot, ob auch im angeforderten
+Bereich eine solche Spanne liegt. Lücken bleiben offen. Reine Grenzberührung,
+fehlende Überschneidung und Zeitüberlauf führen vor der Analyse zu DomainError.
+
+Die Prüfung lässt die Anfragegrenzen und den inklusiven opened_at-Filter
+unverändert. Sie ist unabhängig von as_of und maximum_candles. Aus nominalen
+Intervallen folgen weder Handelssitzungen noch closed_at, available_at oder
+is_closed. Leere Stichtagsergebnisse bleiben zulässig. Spätere Zeilen können
+die strukturelle Gültigkeit herstellen. Bei bereits gültigen Quellen bleiben
+die kausalen Regeln für frühere Stichtage unverändert. Synthetische Tests
+prüfen Lücken, Grenzfälle, versetzte Öffnungen und unveränderte Anfragegrenzen.

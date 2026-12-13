@@ -120,3 +120,45 @@ def test_reject_change_between_imports(tmp_path: Path, monkeypatch: pytest.Monke
     monkeypatch.setattr(CsvMarketDataProvider, "infer_request_spec", change_first)
     with pytest.raises(DomainError, match="changed during import"):
         MultiCsvMarketDataProvider(paths)
+
+
+def _write_five_minutes(path: Path, *openings: datetime) -> None:
+    rows = ["symbol,timeframe,opened_at,open,high,low,close,volume"]
+    rows.extend(f"EURUSD,5m,{opened},100,110,95,104,5" for opened in openings)
+    path.write_text("\n".join(rows) + "\n", encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    "offsets",
+    [
+        pytest.param((60,), id="disjoint"),
+        pytest.param((-45, 10), id="gap"),
+        pytest.param((0,), id="touch-right"),
+        pytest.param((-35,), id="touch-left"),
+    ],
+)
+def test_no_positive_four_way_overlap(tmp_path: Path, offsets: tuple[int, ...]) -> None:
+    paths = synthetic_sources(tmp_path)
+    # The other three sources intersect from 07:30 to 08:00 UTC.
+    _write_five_minutes(paths[1], *(CUTOFF + timedelta(minutes=n) for n in offsets))
+    with pytest.raises(DomainError, match="no common nominal"):
+        MultiCsvMarketDataProvider(paths)
+
+
+def test_staggered_overlap_uses_snapshot_and_preserves_gaps(tmp_path: Path) -> None:
+    paths = synthetic_sources(tmp_path)
+    minute = timedelta(minutes=1)
+    _write_five_minutes(paths[1], CUTOFF - 32 * minute, CUTOFF - minute)
+    provider = MultiCsvMarketDataProvider(paths[::-1])
+    paths[1].unlink()
+    provider.require_overlap(CUTOFF - 30 * minute, CUTOFF - 29 * minute)
+    provider.require_overlap(CUTOFF - minute, CUTOFF)
+    with pytest.raises(DomainError, match="requested UTC range"):
+        provider.require_overlap(CUTOFF - 27 * minute, CUTOFF - minute)
+
+
+def test_overflow_after_valid_overlap_is_rejected(tmp_path: Path) -> None:
+    paths = synthetic_sources(tmp_path)
+    _write_five_minutes(paths[1], CUTOFF - timedelta(minutes=5), datetime.max.replace(tzinfo=UTC))
+    with pytest.raises(DomainError, match="exceeds the supported UTC range"):
+        MultiCsvMarketDataProvider(paths)

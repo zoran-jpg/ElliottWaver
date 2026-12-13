@@ -72,6 +72,7 @@ def build_multi_csv_analysis_application(
         as_of=as_of,
         maximum_candles=maximum_candles,
     )
+    provider.require_overlap(request.start_time, request.end_time)
     return _build_application(provider, None), request
 
 
