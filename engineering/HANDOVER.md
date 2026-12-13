@@ -1,5 +1,25 @@
 # ElliottWaver - Engineering Handover
 
+## EP17 integration and closure conditions (81941/81942, 2026-12-13)
+
+EP16 closed with the PO decision on 2026-12-12 following documentation PR #11.
+EP17 test integration passed on main. Chapter 01 remains at 7/8 until the documentation is integrated, its applicable CI passes and the PO confirms closure. At that point it becomes 8/8 without a status-only commit. This counts packages in Chapter 01 only.
+
+- [PR #12](https://github.com/zoran-jpg/ElliottWaver/pull/12) merged as `4f4ab70e0834172b6313623f4952cab64637935d`. Parents in order: `7bc2d52b77ea4dff82b37b98b7a30f6376048d58` and `7e15a5775cd3c0fe559788f792107d3e9d94a6e8`.
+- Merge and feature tree: `dc3f36a6d100fa5f6131d28279d714a6764be891`. Feature branch retained. Three test files changed, 775 insertions. Production code unchanged.
+- [PR CI](https://github.com/zoran-jpg/ElliottWaver/actions/runs/49042163728) and [main CI](https://github.com/zoran-jpg/ElliottWaver/actions/runs/49042959882) each passed 4/4 jobs (quality and wheel-smoke on Ubuntu and Windows, Python 3.12).
+- Isolated Windows run 81938-A passed 658/658 tests including 27 EP17 cases, with 92.44% combined coverage. Ruff format/check and MyPy passed. Local verification 81938-B matched all three candidates.
+- Local main fast-forward verified 18 protected hashes and three candidate hashes. The 21 existing untracked status entries were preserved.
+
+81938 evidence ZIP SHA256: `a8f82c82b3521ec259dd2ee86ac037089ba55e17c1137ad3e0cd6f86b37fd305`.
+The archive manifest matched all nine members. Coverage totals were 4489/4772 lines and 1096/1270 branches. All 104 import entries pointed into the isolated checkout.
+
+Evidence covers the tested fixed-as-of application, bootstrap and desktop paths. SV15 and SV16 were accepted within that scope. Performance evidence concerns the test harness. Real-market data validation (RMDV), economic validation and universal look-ahead safety remain unproven. Keep RKB V1.6 and research hypotheses. EW-VIS-001 retains VIS-01 through VIS-06.
+
+Open UI work in order: overlapping labels, clipped time axis, chart area, result text visibility, swing density and zone shading. No new indicator or cockpit implementation is part of this package.
+
+## Historical EP16 snapshot
+
 Paket: EP16-81927
 Status: CODE-ABNAHME UND LOKALE SYNCHRONISATION PASS; FORMALER DOKUMENTATIONSABSCHLUSS AUSSTEHEND
 Datum: 2026-12-12

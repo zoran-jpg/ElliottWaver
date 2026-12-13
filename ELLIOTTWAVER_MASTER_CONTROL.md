@@ -1,13 +1,21 @@
 ELLIOTTWAVER — MASTER CONTROL
 Version: 1.0
 Erstellt: 2026-11-20
-Status: Steuerungsgrundlage; DEF-GOV-001 abgeschlossen, EP-DEF-14 offiziell abgeschlossen, EP15 offiziell abgeschlossen, EP16 technisch und visuell abgenommen, in main integriert und lokal synchronisiert (formaler Dokumentationsabschluss ausstehend)
+Status: EP16 abgeschlossen. EP17 auf main technisch abgenommen. Formeller Abschluss nach Dokumentations-CI und PO-Abnahme.
 Gültigkeit: Verbindlicher Arbeitsauftrag für GitHub Copilot im ElliottWaver-Repository.
 Hinweis: Historische Implementierungs- und Testergebnisse sind Berichte, keine aktuelle Repository-Verifikation.
 0. Schnellstart für Copilot
 Rolle: Senior Implementation Engineer. Lies diese Datei vollständig, prüfe die bestehenden Repository-Regeln (insbesondere .github/copilot-instructions.md) und befolge die strengere Sicherheitsregel bei Konflikten. Arbeite nur am ausdrücklich freigegebenen Paket.
 
-Aktuell freigegeben: 81927 — EP16 Official Documentation Closure (nur vier Dokumente; kein Commit, Push, PR, Merge oder EP17).
+Stand 2026-12-13 (81941/81942)
+EP16 closed with the PO decision on 2026-12-12 following documentation PR #11.
+EP17 test integration passed on main. Chapter 01 remains at 7/8 until the documentation is integrated, its applicable CI passes and the PO confirms closure. At that point it becomes 8/8 without a status-only commit. This counts packages in Chapter 01 only.
+
+ATLAS führt geplante Pakete bis zum Pull Request selbstständig aus. Reine Test- und Dokumentationsänderungen dürfen nach 4/4 erfolgreichen CI-Jobs auf dem aktuellen PR-Commit und verifizierter Integrität gemergt werden. Bei Produktänderungen entscheidet der Product Owner vor dem Merge. Fachliche Abnahmen bleiben beim Product Owner.
+Nachweise und Grenzen stehen in engineering/HANDOVER.md. Die strategische Roadmap V3.0 bleibt erhalten.
+
+Historischer Stand vor 81941 (frühere Freigaben gelten nur für das jeweilige Paket)
+Damals freigegeben: 81927 — EP16 Official Documentation Closure (nur vier Dokumente; kein Commit, Push, PR, Merge oder EP17).
 Vorheriges Paket: 81926 — Local Main Synchronisation, PASS.
 Startbedingung: Implementierungsfreigabe liegt vor; Git-Schreiboperationen bleiben separat genehmigungspflichtig.
 
