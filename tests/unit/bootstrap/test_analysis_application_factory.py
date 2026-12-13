@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import pytest
 from tests.unit.application.test_system_causality import (
     CUTOFF,
     assert_causal_times,
@@ -12,6 +13,14 @@ from tests.unit.application.test_system_causality import (
     assert_nonempty,
     full_chain_paths,
     run_fixture,
+)
+from tests.unit.infrastructure.market_data.test_multi_csv_market_data_provider import (
+    CUTOFF as FOUR_CUTOFF,
+)
+from tests.unit.infrastructure.market_data.test_multi_csv_market_data_provider import (
+    END,
+    START,
+    synthetic_sources,
 )
 
 from elliottwaver.application import (
@@ -24,8 +33,10 @@ from elliottwaver.application import (
     TimeframeAnalysisRequest,
 )
 from elliottwaver.bootstrap import build_csv_analysis_application
+from elliottwaver.bootstrap.analysis_application_factory import build_multi_csv_analysis_application
 from elliottwaver.core.market import Symbol
 from elliottwaver.core.market import Timeframe as MarketTimeframe
+from elliottwaver.core.shared.errors import DomainError
 from elliottwaver.infrastructure.analysis import PivotSwingPreparationAdapter
 from elliottwaver.infrastructure.market_data import CsvMarketDataProvider
 
@@ -285,3 +296,125 @@ def test_build_csv_analysis_application_temporal_positive_control(tmp_path: Path
     assert_causal_times(result, CUTOFF)
     assert_fibonacci(result)
     assert len(result.analysis.timeframe_results[0].candles) == 100
+
+
+def test_four_sources_causal_limit_and_future_extension(tmp_path: Path) -> None:
+    paths = synthetic_sources(tmp_path)
+    app, request = build_multi_csv_analysis_application(
+        csv_paths=paths, start_time=START, end_time=END, as_of=FOUR_CUTOFF, maximum_candles=1
+    )
+    assert request.symbol == Symbol("EURUSD")
+    assert set(request.timeframes) == {
+        MarketTimeframe.FIVE_MINUTES,
+        MarketTimeframe.FIFTEEN_MINUTES,
+        MarketTimeframe.ONE_HOUR,
+        MarketTimeframe.FOUR_HOURS,
+    }
+    assert all(
+        (item.start_time, item.end_time, item.as_of) == (START, END, FOUR_CUTOFF)
+        for item in request.timeframe_requests
+    )
+    base = app.run_with_optional_forecast(request).analysis.timeframe_results
+    assert len(base) == 4
+    for item in base:
+        assert len(item.candles) == 1
+        assert item.candles[0].timeframe == item.timeframe
+        assert item.candles[0].opened_at > START
+        assert item.effective_as_of == FOUR_CUTOFF
+    extended = synthetic_sources(tmp_path, count=3)
+    later, same_request = build_multi_csv_analysis_application(
+        csv_paths=extended[::-1],
+        start_time=START,
+        end_time=END,
+        as_of=FOUR_CUTOFF,
+        maximum_candles=1,
+    )
+    assert same_request == request
+    for application in (app, later):
+        results = application.run_with_optional_forecast(request).analysis.timeframe_results
+        for actual, original in zip(results, base, strict=True):
+            assert actual.temporal_records == original.temporal_records
+            assert actual.temporal_records[0].temporal_semantics.available_at == FOUR_CUTOFF
+
+
+def test_unknown_or_not_yet_available_has_no_confirmed_analysis(tmp_path: Path) -> None:
+    paths = synthetic_sources(tmp_path)
+    header, row, _ = paths[1].read_text(encoding="utf-8").splitlines()
+    paths[1].write_text(f"{header}\n{row.rsplit(',', 3)[0]},,,\n", encoding="utf-8")
+    app, request = build_multi_csv_analysis_application(
+        csv_paths=paths, start_time=START, end_time=END, as_of=FOUR_CUTOFF - timedelta(minutes=5)
+    )
+    result = app.run_with_optional_forecast(request)
+    assert len(result.analysis.timeframe_results) == 4
+    for item in result.analysis.timeframe_results:
+        if item.timeframe is MarketTimeframe.FIVE_MINUTES:
+            assert not item.temporal_records
+            assert not item.candles
+        else:
+            assert len(item.candles) == 1
+        assert not item.selection_result.selected_candidates
+    assert result.forecast.primary_scenario is None
+    assert not result.forecast.projections
+    empty_app, early = build_multi_csv_analysis_application(
+        csv_paths=paths, start_time=START, end_time=END, as_of=START
+    )
+    empty = empty_app.run_with_optional_forecast(early)
+    assert all(not item.candles for item in empty.analysis.timeframe_results)
+    assert not empty.forecast.projections
+
+
+@pytest.mark.parametrize(
+    ("start", "end", "cutoff"),
+    [
+        (END, START, FOUR_CUTOFF),
+        (START.replace(tzinfo=None), END, FOUR_CUTOFF),
+        (START, END, FOUR_CUTOFF.astimezone(timezone(timedelta(hours=1)))),
+    ],
+)
+def test_multi_csv_requires_valid_utc_range_and_cutoff(
+    tmp_path: Path, start: datetime, end: datetime, cutoff: datetime
+) -> None:
+    with pytest.raises(DomainError, match=r"UTC|before"):
+        build_multi_csv_analysis_application(
+            csv_paths=synthetic_sources(tmp_path), start_time=start, end_time=end, as_of=cutoff
+        )
+
+
+@pytest.mark.parametrize(
+    ("start", "end"),
+    [
+        (START, FOUR_CUTOFF - timedelta(minutes=10)),
+        (FOUR_CUTOFF, END),
+        (FOUR_CUTOFF + timedelta(hours=1), END),
+    ],
+)
+def test_multi_csv_rejects_request_without_overlap(
+    tmp_path: Path, start: datetime, end: datetime
+) -> None:
+    with pytest.raises(DomainError, match="requested UTC range"):
+        build_multi_csv_analysis_application(
+            csv_paths=synthetic_sources(tmp_path), start_time=start, end_time=end, as_of=END
+        )
+
+
+def test_partial_overlap_keeps_bounds_and_inclusive_open_filter(tmp_path: Path) -> None:
+    start = FOUR_CUTOFF - timedelta(minutes=11)
+    end = FOUR_CUTOFF - timedelta(minutes=5)
+    app, request = build_multi_csv_analysis_application(
+        csv_paths=synthetic_sources(tmp_path),
+        start_time=start,
+        end_time=end,
+        as_of=FOUR_CUTOFF,
+        maximum_candles=1,
+    )
+    assert (request.start_time, request.end_time) == (start, end)
+    assert all(
+        (part.start_time, part.end_time) == (start, end) for part in request.timeframe_requests
+    )
+    results = app.run_with_optional_forecast(request).analysis.timeframe_results
+    assert len(results) == 4
+    for item in results:
+        if item.timeframe is MarketTimeframe.FIVE_MINUTES:
+            assert tuple(candle.opened_at for candle in item.candles) == (end,)
+        else:
+            assert not item.candles
