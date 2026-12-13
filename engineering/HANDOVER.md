@@ -1,5 +1,9 @@
 # ElliottWaver - Engineering Handover
 
+## GOV-EP17-001 – PO decision and integration preparation (2026-12-13)
+
+PO approved model A: explicit package-scoped bundled approvals, conditional pre-approved merges only for eligible test/documentation-only packages. Product and governance merges require separate approval. This package synchronizes the five named governance documents; no product, test, CI or roadmap change. The new rule takes effect only after separately approved integration and applicable quality/CI validation. Evidence for this delta is recorded separately; no new test or CI result is asserted here. Historical approvals remain unchanged.
+
 ## EP17 integration and closure conditions (81941/81942, 2026-12-13)
 
 EP16 closed with the PO decision on 2026-12-12 following documentation PR #11.

@@ -18,11 +18,12 @@ Each active decision links to an ADR when formalized.
 | DEC-007 | Hatchling build backend and src layout | Accepted | ADR pending |
 | DEC-008 | Ruff for linting/formatting, MyPy for static typing | Accepted | ADR pending |
 | DEC-009 | pytest + coverage gate (minimum 90%) | Accepted | ADR pending |
-| DEC-010 | No automatic Copilot commits/pushes | Accepted | ADR pending |
+| DEC-010 | No self-authorized Git writes; explicit package-scoped PO approval (GOV-EP17-001) | Accepted | ADR pending |
 
 ## Governance notes
 
 - `ELLIOTTWAVER_MASTER_CONTROL.md` remains the binding control baseline.
+- GOV-EP17-001: explicit package-scoped approvals may bundle named Git operations under the binding Master Control conditions; no blanket authorization. Product and governance merges require separate PO approval.
 - Decisions are only marked accepted when reflected in repository code or process configuration.
 - Open release status from EP-06 remains: GitHub Actions matrix execution is pending final release confirmation.
 

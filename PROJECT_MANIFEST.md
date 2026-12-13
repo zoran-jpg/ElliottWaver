@@ -53,7 +53,7 @@ Required before package completion:
 
 ## Git Rules
 
-- No Copilot commits or pushes unless explicitly requested.
+- No self-authorized Git writes. Explicit PO approval must identify the package, revision, baseline, allowed paths and Git operations; those operations may be bundled in a single package approval as specified in GOV-EP17-001 in ELLIOTTWAVER_MASTER_CONTROL.md. Conditional pre-approved merges are limited to eligible test/documentation-only packages satisfying all specified gates. Product and governance merges require separate PO approval. No blanket or implicit authorization.
 - Never use destructive resets/restores on user changes.
 - Protected test files must remain untouched:
   - `tests/unit/application/test_context_service.py`
