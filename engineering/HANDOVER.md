@@ -2197,3 +2197,20 @@ Status:
 Klarstellung:
 - Historische Nachweise bleiben unveraendert erhalten.
 - Roadmap V3.0 Ziele, Termine und Budgets bleiben unveraendert.
+
+## SLOBODA-P1-01 R1 — Vier lokale CSV-Quellen
+
+Basis `b229bb5e4cd6bb29efe0f34f9e71b9790383ae38`, Branch `codex/p1-01-four-csv`.
+Der separate Einstieg `build_multi_csv_analysis_application` in
+`bootstrap/analysis_application_factory.py` liefert Anwendung und AnalysisRequest.
+Vier verschiedene Dateien werden anhand ihrer Inhalte genau einem Symbol und
+den Zeitrahmen 5m, 15m, 1h und 4h zugeordnet. Start, Ende und Stichtag sind in UTC
+anzugeben. Die Anwendung verwendet den gemeinsamen Bereich ohne Zuschnitt.
+
+Der Adapter vergleicht Dateiidentität, Größe, Änderungszeit und SHA-256 vor und
+nach dem Gesamtimport. Für aktualisierte Daten ist ein neuer Lauf erforderlich.
+Die bestehende kausale Auswahl begrenzt die Kerzenzahl erst nach der Bestätigung.
+Die synthetischen Kontrollen in den Provider- und Bootstrap-Tests prüfen unter
+anderem Dateitausch, Zukunftserweiterung und leere Stichtagsergebnisse.
+Keine Echtmarktvalidierung, Aggregation oder Änderung der UI und Forecast-Regeln.
+Prüfprotokoll und Integritätswerte stehen in der Auftragszentrale unter P1-01 R1.
