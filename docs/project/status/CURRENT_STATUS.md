@@ -8,6 +8,21 @@ Historical measurements and superseded states belong to `METRICS.md` and `engine
 ## Verified repository snapshot
 
 - Repository path: `C:\Users\User\Desktop\ElliottWaver`
+EP16 closed with the PO decision on 2026-12-12 following documentation PR #11.
+EP17 test integration passed on main. Chapter 01 remains at 7/8 until the documentation is integrated, its applicable CI passes and the PO confirms closure. At that point it becomes 8/8 without a status-only commit. This counts packages in Chapter 01 only.
+
+## Latest verified quality snapshot (2026-12-13)
+
+- [PR #12](https://github.com/zoran-jpg/ElliottWaver/pull/12) merged as `4f4ab70e0834172b6313623f4952cab64637935d`. Parents in order: `7bc2d52b77ea4dff82b37b98b7a30f6376048d58` and `7e15a5775cd3c0fe559788f792107d3e9d94a6e8`.
+- Merge and feature tree: `dc3f36a6d100fa5f6131d28279d714a6764be891`. Feature branch retained. Three test files changed, 775 insertions. Production code unchanged.
+- [PR CI](https://github.com/zoran-jpg/ElliottWaver/actions/runs/49042163728) and [main CI](https://github.com/zoran-jpg/ElliottWaver/actions/runs/49042959882) each passed 4/4 jobs (quality and wheel-smoke on Ubuntu and Windows, Python 3.12).
+- Isolated Windows run 81938-A passed 658/658 tests including 27 EP17 cases, with 92.44% combined coverage. Ruff format/check and MyPy passed. Local verification 81938-B matched all three candidates.
+- Local main fast-forward verified 18 protected hashes and three candidate hashes. The 21 existing untracked status entries were preserved.
+
+Evidence covers the tested fixed-as-of application, bootstrap and desktop paths. SV15 and SV16 were accepted within that scope. Performance evidence concerns the test harness. Real-market data validation (RMDV), economic validation and universal look-ahead safety remain unproven. Keep RKB V1.6 and research hypotheses. EW-VIS-001 retains VIS-01 through VIS-06.
+
+## Historical snapshots
+
 - Accepted code baseline: local `main` and `origin/main` at `8ecf6dccc4ada7b7daaa948f873db5f6fcd222ff` (81926)
 - Accepted code tree: `6be296cb50f16411beabd719e9d230f1dbf3af20`
 - EP-DEF-11: officially completed (Pull Request #4 integrated)
@@ -19,7 +34,7 @@ Historical measurements and superseded states belong to `METRICS.md` and `engine
 - EP15: officially completed on main.
 - EP16: technically and visually accepted, integrated on main, post-merge CI and local synchronization PASS; formal documentation closure pending.
 
-## Latest verified quality snapshot
+### EP16 historical quality snapshot
 
 ### 2026-12-12 (81925/81926 verified code acceptance)
 
@@ -173,13 +188,6 @@ Historical measurements and superseded states belong to `METRICS.md` and `engine
   - Ruff: PASS
   - MyPy: PASS
 
-## Open release gate
-
-- EP-DEF-11 closure baseline remains accepted with successful feature/main CI evidence.
-- DEF-GOV-001 synchronization is completed and post-merge verified.
-- EP16 PR and main GitHub Actions Linux/Windows matrix execution: 4/4 PASS each for the accepted code baseline. The upcoming release path and subsequent documentation integration gates remain pending where applicable.
-
 ## Next action
 
-- Execute only approved follow-up documentation and governance synchronization tasks.
-- Keep Roadmap V3.0 strategic goals, timelines, and time budgets unchanged.
+Verify documentation CI and PO acceptance before recording Chapter 01 as complete. Preserve Roadmap V3.0 and track operational forecasts separately.

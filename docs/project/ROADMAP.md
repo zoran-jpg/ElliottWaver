@@ -55,8 +55,8 @@ It is a planning document, not a source of verified quality metrics.
   - Validation baseline: 600 tests, 92.24% coverage, 6/6 gates PASS, 5/5 practical tests PASS.
   - Temporal correction retained: confirmation timestamp corrected from 08:05 UTC to 11:30 UTC in productive path.
   - Scope boundaries retained: geometric rules unchanged, support/resistance remains non-causal, RMDV without real market-data validation.
-  - EP17 follow-up note: prefix-performance optimization remains planned.
-- EP16: Code accepted on main, post-merge CI and local synchronization complete; formal documentation closure pending (81927)
+  - Historical EP15 follow-up: EP17 optimized snapshot tests. Production prefix performance remains a separate question.
+- EP16: Officially completed on 2026-12-12 after PR #11 and PO confirmation.
   - Scope: causal SR hardening/reporting, merge-regression codification, final integrity completion, and documentation/preflight synchronization.
   - Current local validation: 637 tests, 92.35% coverage, 6/6 gates PASS, TM01-TM10 and visual 3/3 accepted. Historical baseline: 618 tests, 92.22%.
   - Integrity baseline: original 81844 protected hash set rechecked (13/13 MATCH).
@@ -64,8 +64,9 @@ It is a planning document, not a source of verified quality metrics.
   - Known operational note: recent terminal exit-code-1 event traced to missing `rg` binary in PowerShell PATH.
   - Scope boundary retained: no system-wide causality claim; evidence remains contract/path-specific.
   - Accepted code baseline: PR #10 merged; main `8ecf6dccc4ada7b7daaa948f873db5f6fcd222ff`; tree `6be296cb50f16411beabd719e9d230f1dbf3af20`. Local synchronization 81926 PASS.
-  - Closure rule: official completion takes effect upon validated documentation integration, applicable CI acceptance and PO confirmation, without another status-only commit. Chapter 01: 6/8 (75%) before that event; 7/8 (87.5%) upon confirmed closure. No change to strategic Roadmap V3.0.
-- EP17: Planned; blocked until EP16 formal documentation closure and separate Product Owner specification/approval. System-wide causality validation and prefix performance follow-up. Four-chart cockpit follows.
+- EP17: Test integration accepted on main (PR #12, 81941). Formal closure requires documentation integration, applicable CI and PO confirmation. Chapter 01 then advances from 7/8 to 8/8.
+  - Scope: fixed-as-of snapshot tests, temporal control and desktop regression coverage. Performance optimization concerns test execution only.
+  - Next: evaluate the four-chart cockpit under ADR-0004 and retain EW-VIS-001 (VIS-01 through VIS-06).
 - EP-08+ and further strategic packages: Planned
   - To be activated only after explicit Product Owner approval.
 
@@ -77,4 +78,4 @@ It is a planning document, not a source of verified quality metrics.
 - EP-DEF-11 closure does not imply complete causal look-ahead safety for the full production chain.
 - EP-DEF-12 technical acceptance does not imply system-wide look-ahead freedom for the full production chain.
 - EP16 technical acceptance does not imply system-wide look-ahead freedom for the full production chain.
-- Historical planning note (superseded for verified EP12-EP16 paths): productive temporal market-data integration, causal pivot/swing and support/resistance integration, and downstream causal analysis integration were pending explicit packages. Remaining system-wide validation is EP17; no full-chain causal claim.
+- Historical planning note (superseded for verified EP12-EP16 paths): productive temporal market-data integration, causal pivot/swing and support/resistance integration, and downstream causal analysis integration were pending explicit packages. EP17 covers specified fixtures only.
