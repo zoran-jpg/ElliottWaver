@@ -11,7 +11,7 @@ Stand 2026-12-13 (81941/81942)
 EP16 closed with the PO decision on 2026-12-12 following documentation PR #11.
 EP17 test integration passed on main. Chapter 01 remains at 7/8 until the documentation is integrated, its applicable CI passes and the PO confirms closure. At that point it becomes 8/8 without a status-only commit. This counts packages in Chapter 01 only.
 
-ATLAS führt geplante Pakete bis zum Pull Request selbstständig aus. Reine Test- und Dokumentationsänderungen dürfen nach 4/4 erfolgreichen CI-Jobs auf dem aktuellen PR-Commit und verifizierter Integrität gemergt werden. Bei Produktänderungen entscheidet der Product Owner vor dem Merge. Fachliche Abnahmen bleiben beim Product Owner.
+GOV-EP17-001 (PO-Entscheidung 13.12.2026): ATLAS/Codex bearbeiten ausschließlich einzeln freigegebene Pakete. Ein dokumentiertes PO-GO für Auftrags-ID, Revision, Baseline, genaue Pfade, Arbeitsbranch, Quality Gates und STOP-Kriterien kann ausdrücklich benannte Dateiänderungen, Branch-Erstellung, exaktes Staging, Commit, Push auf den Arbeitsbranch und PR-Erstellung zusammen genehmigen. Nicht ausdrücklich benannte Operationen bleiben gesperrt. Keine selbst erteilten oder pauschalen Dauerfreigaben. Der bedingte Merge darf nur für reine Test-/Dokumentationspakete ausdrücklich im selben GO enthalten sein: exakter aktueller geprüfter PR-Head, unveränderte oder erneut validierte Main-Basis, vollständiger Diff-/Scope-/Integritätsabgleich, 4/4 erfolgreiche CI-Jobs auf dem exakten PR-Head, alle erforderlichen Quality Gates erfüllt, keine offenen Konflikte. Tests dürfen nicht abgeschwächt werden. Änderungen an Produktcode, fachlichen Sollwerten, CI, Abhängigkeiten, Schutzmechanismen, Berechtigungen und Governance sind von der vereinfachten Merge-Regel ausgeschlossen. Produkt- und Governance-Merges sowie fachliche PO-Abnahmen, grundlegende Richtungsänderungen und Zusatzkosten bleiben gesonderte PO-Entscheidungen. Nach genehmigtem Merge Main-CI und Integrität prüfen, Branches erhalten; lokale Synchronisation nur im genehmigten Umfang. STOP bei Abweichung, fehlendem Nachweis oder CI-Fehler. Historische Freigaben gelten nur für das damalige Paket. Diese Regel wird erst nach genehmigter Integration der konsistenten Governance-Dokumente wirksam.
 Nachweise und Grenzen stehen in engineering/HANDOVER.md. Die strategische Roadmap V3.0 bleibt erhalten.
 
 Historischer Stand vor 81941 (frühere Freigaben gelten nur für das jeweilige Paket)
@@ -124,14 +124,14 @@ Desktop View (nur Tk-Mainthread)
 Die Darstellung ist ein logisches Zielbild. Vor der Implementierung die tatsächlich existierenden Typen und Ports prüfen; keine zusätzliche Klasse allein wegen des Diagramms erzeugen. Der tatsächliche Aufruf- und Rückgabevertrag der AnalysisApplication bleibt maßgeblich.
 4. Verbindlicher Arbeitsprozess
 4.1 Paket-Lebenszyklus
-1. Freigabe: Product Owner gibt genau ein Paket frei.
+1. Freigabe: Product Owner gibt genau ein Paket mit Auftrags-ID, Revision, Umfang und ausdrücklich erlaubten Operationen nach GOV-EP17-001 frei.
 2. Repository-Abgleich: Copilot nennt vorhandene Typen, vollständige relative Pfade, Abweichungen und relevante Tests.
 3. Umsetzung: Copilot implementiert die unten vorgegebene Lösung. Lokale Detailentscheidungen sind zulässig, Architekturänderungen nicht.
 4. Technische Prüfung: Pakettests, Integrationstests, Ruff, MyPy; passende manuelle/GUI-Tests. Kommandos und vollständige Ergebnisse festhalten.
 5. Architektur- und Funktionsprüfung: Ergebnis mit Architekturregeln und jedem Abnahmekriterium abgleichen; dem Chief Software Architect zur Prüfung vorlegen.
 6. Praxistest: Product Owner führt bei sichtbarem Verhalten einen kurzen, dokumentierten Test aus.
 7. Freigabeentscheidung: Nur bei bestätigter Erfüllung „VERIFIZIERT“. Andernfalls „NACHBESSERUNG“; dasselbe Paket bleibt aktiv.
-8. Commit: Nur nach gesonderter Freigabe, mit exakter Dateiliste; niemals pauschales Staging.
+8. Git-Integration: Nur mit ausdrücklicher PO-Freigabe nach GOV-EP17-001, einzeln oder konkret im Paket-GO gebündelt; exakte Dateiliste, niemals pauschales Staging. Ohne benannte Operation keine Ausführung.
 9. STOPP: Nächstes Paket erst nach ausdrücklicher Freigabe.
 4.2 Statusmodell
 BESTÄTIGT → IN ARBEIT → IMPLEMENTIERT → TECHNISCH GEPRÜFT → ARCHITEKTUR GEPRÜFT → PRAXIS GEPRÜFT (falls nötig) → VERIFIZIERT
@@ -145,6 +145,7 @@ Bei Fehler: NACHBESSERUNG mit konkretem Befund und erneutem Test. BLOCKIERT ist 
 4.4 Freigaben und Schreibaufwand
 - GO PHASE A: nur read-only Baseline.
 - GO EP-DEF-01 usw.: nur das bezeichnete Paket.
+- Gebündeltes GO nach GOV-EP17-001: nur die ausdrücklich bezeichneten Git-Operationen für genau dieses Paket; alle Merge-Bedingungen und PO-Vorbehalte gemäß GOV-EP17-001 bleiben verbindlich.
 - PRÜFEN: Chief Software Architect soll die aktuelle Übergabe bewerten; Übergabeinhalt bereitstellen.
 - NACHBESSERN: festgestellte Abweichungen im aktuellen Paket korrigieren.
 - OK: Product-Owner-Abnahme des ausdrücklich geprüften Pakets; keine automatische Freigabe weiterer Pakete.

@@ -12,6 +12,7 @@
 - METRICS.md contains confirmed and historical quality measurements.
 - DECISIONS.md contains accepted project decisions.
 - Conflicts must be reported, not silently resolved.
+- Follow GOV-EP17-001 in ELLIOTTWAVER_MASTER_CONTROL.md and the Git Rules in PROJECT_MANIFEST.md. Only execute explicitly approved operations for the identified package/revision; no implicit Git write or merge authority. Stop on conflicts or missing evidence; separate PO approval for product and governance merges.
 - Copilot may update project-status documents only when explicitly requested.
 - Copilot must not mark an Engineering Package completed before validation and user review.
 - Copilot must not write unverified metrics.
