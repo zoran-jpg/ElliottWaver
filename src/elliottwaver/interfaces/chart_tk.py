@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from collections.abc import Callable
     from datetime import datetime
+    from typing import Literal
 
     from elliottwaver.application.chart_contract import (
         ChartCandle,
@@ -140,6 +141,15 @@ class AxisLabel:
 
 
 @dataclass(frozen=True, slots=True)
+class _TimeLabel(AxisLabel):
+    anchor: Literal["nw", "n", "ne"]
+
+
+class _InsufficientSpaceError(ValueError):
+    """The current canvas cannot accommodate the measured chart layout."""
+
+
+@dataclass(frozen=True, slots=True)
 class ChartRenderModel:
     """Deterministic plan for rendering candles and axes."""
 
@@ -155,7 +165,7 @@ class ChartRenderModel:
     wave_labels: tuple[WaveLabelPrimitive, ...]
     fibonacci_lines: tuple[FibonacciLinePrimitive, ...]
     scenario_labels: tuple[AxisLabel, ...]
-    time_labels: tuple[AxisLabel, ...]
+    time_labels: tuple[_TimeLabel, ...]
     price_labels: tuple[AxisLabel, ...]
     min_price: Decimal
     max_price: Decimal
@@ -480,28 +490,35 @@ class CandlestickChartView(ttk.Frame):
         )
         if height < header + 2 * self._metrics.height + _MARGIN_TOP + _MARGIN_BOTTOM:
             return
-        model = build_chart_render_model(
-            candles=candles,
-            width=width,
-            height=height,
-            viewport=self._viewport,
-            metrics=self._metrics,
-            header=header,
-            swings=() if timeframe_data is None else timeframe_data.swings,
-            pivots=() if timeframe_data is None else timeframe_data.pivots,
-            selected_waves=() if timeframe_data is None else timeframe_data.selected_waves,
-            support_resistance_zones=()
-            if timeframe_data is None or not self._show_support_resistance_enabled()
-            else timeframe_data.support_resistance_zones,
-            candlestick_patterns=()
-            if timeframe_data is None or not self._show_candlestick_patterns_enabled()
-            else timeframe_data.candlestick_patterns,
-            forecast_scenarios=() if self._contract is None else self._contract.forecast_scenarios,
-            fibonacci_projections=()
-            if self._contract is None
-            else self._contract.fibonacci_projections,
-            effective_as_of=None if timeframe_data is None else timeframe_data.effective_as_of,
-        )
+        try:
+            model = build_chart_render_model(
+                candles=candles,
+                width=width,
+                height=height,
+                viewport=self._viewport,
+                metrics=self._metrics,
+                header=header,
+                swings=() if timeframe_data is None else timeframe_data.swings,
+                pivots=() if timeframe_data is None else timeframe_data.pivots,
+                selected_waves=() if timeframe_data is None else timeframe_data.selected_waves,
+                support_resistance_zones=()
+                if timeframe_data is None or not self._show_support_resistance_enabled()
+                else timeframe_data.support_resistance_zones,
+                candlestick_patterns=()
+                if timeframe_data is None or not self._show_candlestick_patterns_enabled()
+                else timeframe_data.candlestick_patterns,
+                forecast_scenarios=()
+                if self._contract is None
+                else self._contract.forecast_scenarios,
+                fibonacci_projections=()
+                if self._contract is None
+                else self._contract.fibonacci_projections,
+                effective_as_of=None if timeframe_data is None else timeframe_data.effective_as_of,
+            )
+        except _InsufficientSpaceError:
+            # Keep the viewport and retry on the next canvas Configure event.
+            self._canvas.delete("all")
+            return
 
         self._draw_axes(model.plot)
         self._draw_support_resistance_overlays(model.support_resistance_zones)
@@ -519,6 +536,7 @@ class CandlestickChartView(ttk.Frame):
                 candle_primitive.x_center,
                 candle_primitive.wick_bottom,
                 fill="#d8dee9",
+                tags=("candle-wick",),
                 width=1,
             )
             fill = "#00b27a" if candle_primitive.bullish else "#e04f5f"
@@ -641,12 +659,30 @@ class CandlestickChartView(ttk.Frame):
 
     def _draw_labels(self, model: ChartRenderModel) -> None:
         for tick in model.time_labels:
-            self._canvas.create_text(
-                tick.x, tick.y, text=tick.text, fill="#c5cedd", anchor="n", font="TkDefaultFont"
+            self._canvas.create_line(
+                tick.x,
+                model.plot.bottom,
+                tick.x,
+                model.plot.bottom + 4,
+                fill="#c5cedd",
+                tags=("time-mark",),
             )
-        for tick in model.price_labels:
             self._canvas.create_text(
-                tick.x, tick.y, text=tick.text, fill="#c5cedd", anchor="e", font="TkDefaultFont"
+                tick.x,
+                tick.y,
+                text=tick.text,
+                fill="#c5cedd",
+                anchor=tick.anchor,
+                font="TkDefaultFont",
+            )
+        for price_tick in model.price_labels:
+            self._canvas.create_text(
+                price_tick.x,
+                price_tick.y,
+                text=price_tick.text,
+                fill="#c5cedd",
+                anchor="e",
+                font="TkDefaultFont",
             )
 
         # Header and axes have their own space. The following order breaks ties.
@@ -741,7 +777,7 @@ def build_chart_render_model(
 
     if width <= _MARGIN_LEFT + _MARGIN_RIGHT or height <= _MARGIN_TOP + _MARGIN_BOTTOM:
         message = "canvas dimensions are too small for chart rendering"
-        raise ValueError(message)
+        raise _InsufficientSpaceError(message)
 
     ordered = tuple(sorted(candles, key=lambda candle: candle.opened_at))
     effective_viewport = viewport
@@ -780,9 +816,9 @@ def build_chart_render_model(
     )
     plot_left = int(price_labels[0].x) + 6
     plot_right = width - _MARGIN_RIGHT
-    if plot_left >= plot_right or plot_top >= plot_bottom:
+    if plot_left >= plot_right or plot_bottom - plot_top < metrics.height + 4:
         message = "canvas dimensions are too small for chart labels"
-        raise ValueError(message)
+        raise _InsufficientSpaceError(message)
     plot_width = plot_right - plot_left
     plot_height = plot_bottom - plot_top
 
@@ -848,11 +884,10 @@ def build_chart_render_model(
         plot_top=plot_top,
     )
 
-    time_labels = _build_time_axis_labels(
-        visible=visible, plot_left=plot_left, plot_bottom=plot_bottom, step=step, metrics=metrics
-    )
+    plot = _Box(plot_left, plot_top, plot_right, plot_bottom)
+    time_labels = _build_time_axis_labels(primitives, plot, metrics)
     return ChartRenderModel(
-        plot=_Box(plot_left, plot_top, plot_right, plot_bottom),
+        plot=plot,
         candles=visible,
         primitives=primitives,
         swing_lines=swing_lines,
@@ -1378,30 +1413,30 @@ def _build_scenario_labels(
 
 
 def _build_time_axis_labels(
-    *,
-    visible: tuple[ChartCandle, ...],
-    plot_left: float,
-    plot_bottom: float,
-    step: float,
-    metrics: _TextMetrics,
-) -> tuple[AxisLabel, ...]:
-    span = step * len(visible)
-    # Try evenly sampled UTC times, retaining both ends whenever they fit.
-    for count in range(min(6, len(visible)), 0, -1):
-        labels: list[AxisLabel] = []
-        previous_right = plot_left
+    candles: tuple[CandlestickPrimitive, ...], plot: _Box, metrics: _TextMetrics
+) -> tuple[_TimeLabel, ...]:
+    # Keep every tick on its wick. Reduce density instead of shifting timestamps.
+    last = len(candles) - 1
+    for count in range(min(6, len(candles)), 0, -1):
+        labels: list[_TimeLabel] = []
+        previous_right = float(plot.left)
         for index in range(count):
-            source = (
-                round((len(visible) - 1) * index / (count - 1)) if count > 1 else len(visible) - 1
-            )
-            text = visible[source].opened_at.strftime("%m-%d %H:%M")
-            half = metrics.measure(text) / 2 + 4
-            center = plot_left + (source + 0.5) * step
-            x = min(max(center, plot_left + half), plot_left + span - half)
-            if x - half < previous_right:
+            source = round(last * index / (count - 1)) if count > 1 else last
+            candle = candles[source]
+            text = candle.opened_at.strftime("%m-%d %H:%M")
+            width = metrics.measure(text)
+            x = candle.x_center
+            anchor: Literal["nw", "n", "ne"] = "n"
+            left = x - width / 2
+            if last and source == 0:
+                anchor, left = "nw", x
+            elif last and source == last:
+                anchor, left = "ne", x - width
+            if left < previous_right or left + width > plot.right:
                 break
-            labels.append(AxisLabel(x=x, y=plot_bottom + 6, text=text))
-            previous_right = x + half
+            labels.append(_TimeLabel(x, plot.bottom + 6, text, anchor))
+            # Include Tk text padding and rounding between adjacent rectangles.
+            previous_right = left + width + 8
         else:
             return tuple(labels)
     return ()

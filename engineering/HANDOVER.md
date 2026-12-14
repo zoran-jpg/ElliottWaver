@@ -1,5 +1,14 @@
 # ElliottWaver - Engineering Handover
 
+## SLOBODA-FT-02A R3 — Time ticks and narrow charts
+
+Run `FT02A-R3.EY9YBJ` on `feature/ft-02a-visual-readability`, draft PR #17. Main baseline `26492a6cdf3cf68100de60529970001e6c07b0b3`, R2 parent `b602a84e1888f27fb61aa60a005026ec9d424f28`. No merge authorized.
+
+- REV-01 uses each candle primitive's UTC timestamp and wick center for the tick and text anchor. Outer labels extend inward and intermediate labels are centered. The planner reduces the number of labels until measured rectangles fit. Native tests compare marks, text positions and wicks across resize, zoom, pan and reset.
+- REV-02 keeps the measured price gutter check in the render planner. Only the dedicated insufficient-space subclass of ValueError clears the view and defers drawing until the next Configure event. Other validation errors propagate. Tests cover a 123 px boundary with enlarged text metrics and a long-price native resize from 942 to 120 px and back. Fibonacci formatting, contracts, domain logic and causality are unchanged.
+- Linux with Tk and Python 3.12.14 passed Ruff lint, format (151 files), mypy (150 files) and `python -m pytest -x` (700 passed in 200.33 s, 92.81% coverage). See the exact PR head for Windows and Ubuntu quality and wheel smoke checks.
+- Four synthetic CSVs at the R2 cutoff yielded 4, 5 and 6 ticks per panel at 900×640, 1280×720 and 1920×1080 respectively. All 60 marks matched wick centers exactly. No measured text collisions or clipping. R2/R3 PNG pairs cover the first two sizes. Full HD is geometry-only on the 1364×1024 display. Independent review and PO acceptance remain pending.
+
 ## SLOBODA-FT-02A R2 — Visual readability
 
 Run `FT02A-R2.mD4ioC` on `feature/ft-02a-visual-readability` from main `26492a6cdf3cf68100de60529970001e6c07b0b3` (CI 49389557400). Draft for independent review. No merge authorized.
