@@ -20,10 +20,12 @@ from elliottwaver.application import (
     build_chart_data_contract,
 )
 from elliottwaver.bootstrap import build_csv_analysis_application
+from elliottwaver.bootstrap.analysis_application_factory import build_multi_csv_analysis_application
 from elliottwaver.core.market import Symbol
 from elliottwaver.core.market import Timeframe as MarketTimeframe
 from elliottwaver.core.shared.errors import DomainError
 from elliottwaver.infrastructure.market_data import CsvMarketDataProvider
+from elliottwaver.infrastructure.market_data.multi_csv_market_data_provider import TIMEFRAMES
 from elliottwaver.interfaces.chart_tk import CandlestickChartView
 
 if TYPE_CHECKING:
@@ -104,6 +106,13 @@ class _AnalysisWorkerResult:
     presentation: DesktopAnalysisPresentation
 
 
+@dataclass(frozen=True, slots=True)
+class _FourCsvSelection:
+    paths: tuple[Path, ...]
+    start: str
+    end: str
+
+
 @dataclass(slots=True)
 class DesktopAnalysisController:
     """Orchestrates desktop analysis without touching Tk widgets from workers."""
@@ -141,8 +150,9 @@ class DesktopAnalysisController:
         self.view.set_selected_path(selected)
         self.view.set_status("Datei ausgewahlt. Analyse kann gestartet werden.")
 
-    def on_start_analysis(self) -> None:
-        if self._selected_path is None:
+    def on_start_analysis(self, selection: _FourCsvSelection | None = None) -> None:
+        selected_path = selection if selection is not None else self._selected_path
+        if selected_path is None:
             self.view.set_status("Bitte zuerst eine CSV-Datei auswahlen.")
             return
 
@@ -166,7 +176,6 @@ class DesktopAnalysisController:
         self.view.set_start_enabled(False)
         self.view.refresh()
 
-        selected_path = self._selected_path
         self._worker_thread = self.thread_factory(
             target=self._analysis_worker,
             args=(active_run_id, selected_path, explicit_as_of),
@@ -181,14 +190,19 @@ class DesktopAnalysisController:
         self._analysis_running = False
         self.view.close()
 
-    def _analysis_worker(self, run_id: int, csv_path: Path, as_of: datetime | None) -> None:
+    def _analysis_worker(
+        self, run_id: int, csv_path: Path | _FourCsvSelection, as_of: datetime | None
+    ) -> None:
         analyzer = self.run_analysis_presentation
         if analyzer is None:
             message = "run_analysis_presentation is not configured"
             raise RuntimeError(message)
 
         try:
-            presentation = analyzer(csv_path, as_of)
+            if isinstance(csv_path, _FourCsvSelection):
+                presentation = present_csv_analysis(csv_path, as_of)
+            else:
+                presentation = analyzer(csv_path, as_of)
         except (DomainError, OSError, ValueError) as error:
             presentation = DesktopAnalysisPresentation(
                 status="Analyse fehlgeschlagen",
@@ -252,12 +266,15 @@ class AnalysisDesktopTkApp:
 
     def __init__(self, root: tk.Tk) -> None:
         self._root = root
-        self._root.title("ElliottWaver - MVP Analysis")
-        self._root.geometry("940x640")
+        self._root.title("ElliottWaver  |  Chart-Cockpit")
+        self._root.geometry("1240x860")
         self._root.minsize(900, 640)
 
         self._status_var = tk.StringVar(value="Bereit")
         self._path_var = tk.StringVar(value="Keine Datei ausgewahlt")
+        self._multi_paths: tuple[Path, ...] = ()
+        self._start_var = tk.StringVar()
+        self._end_var = tk.StringVar()
         self._as_of_var = tk.StringVar(value="")
         self._confidence_var = tk.StringVar(value="-")
         self._controller = DesktopAnalysisController(view=self)
@@ -281,26 +298,33 @@ class AnalysisDesktopTkApp:
             sticky="ew",
             padx=(8, 8),
         )
-        ttk.Button(frame, text="Datei auswahlen", command=self._select_file).grid(
-            row=0,
-            column=2,
-            sticky="ew",
-        )
+        sources = ttk.Frame(frame)
+        sources.grid(row=0, column=2)
+        self._single_button = ttk.Button(sources, text="Einzeldatei", command=self._select_file)
+        self._single_button.grid(row=0, column=0)
+        self._multi_button = ttk.Button(sources, text="4 CSV auswählen", command=self._select_four)
+        self._multi_button.grid(row=0, column=1, padx=(6, 0))
 
-        ttk.Label(frame, text="as_of (UTC, optional):").grid(row=1, column=0, sticky="w")
-        ttk.Entry(frame, textvariable=self._as_of_var).grid(
-            row=1,
-            column=1,
-            columnspan=2,
-            sticky="ew",
-            padx=(8, 0),
-            pady=(8, 0),
-        )
+        self._range_entries: list[ttk.Entry] = []
+        times = ttk.Frame(frame)
+        times.grid(row=1, column=0, columnspan=3, sticky="ew", pady=(6, 0))
+        ttk.Label(times, text="UTC · ISO 8601").grid(row=0, column=0)
+        for index, (label, variable) in enumerate(
+            (("Von", self._start_var), ("Bis", self._end_var), ("as_of", self._as_of_var))
+        ):
+            column = 2 * index + 1
+            ttk.Label(times, text=label).grid(row=0, column=column, padx=(12, 4))
+            times.columnconfigure(column + 1, weight=1)
+            entry = ttk.Entry(times, textvariable=variable, width=20)
+            entry.grid(row=0, column=column + 1, sticky="ew")
+            if variable is not self._as_of_var:
+                entry.state(["disabled"])
+                self._range_entries.append(entry)
 
         self._analyze_button = ttk.Button(
             frame,
             text="Analyse starten",
-            command=self._controller.on_start_analysis,
+            command=self._start_analysis,
         )
         self._analyze_button.grid(
             row=2,
@@ -333,43 +357,60 @@ class AnalysisDesktopTkApp:
         self._content_pane.grid(row=5, column=0, columnspan=3, sticky="nsew", pady=(10, 0))
 
         analysis_panel = ttk.Frame(self._content_pane)
-        analysis_panel.columnconfigure(0, weight=1)
         analysis_panel.rowconfigure(1, weight=1)
-        analysis_panel.rowconfigure(3, weight=1)
-        analysis_panel.rowconfigure(5, weight=1)
-
-        ttk.Label(analysis_panel, text="Ergebnis:").grid(row=0, column=0, sticky="w", pady=(0, 4))
-        self._result_text = tk.Text(analysis_panel, height=6, wrap="word", state="disabled")
-        self._result_text.grid(row=1, column=0, sticky="nsew")
-
-        ttk.Label(analysis_panel, text="Forecast:").grid(row=2, column=0, sticky="w", pady=(10, 4))
-        self._forecast_text = tk.Text(analysis_panel, height=7, wrap="word", state="disabled")
-        self._forecast_text.grid(row=3, column=0, sticky="nsew")
-
-        ttk.Label(analysis_panel, text="Fibonacci-Projektionen:").grid(
-            row=4,
-            column=0,
-            sticky="w",
-            pady=(10, 4),
-        )
-        self._projection_text = tk.Text(analysis_panel, height=6, wrap="word", state="disabled")
-        self._projection_text.grid(row=5, column=0, sticky="nsew")
+        self._result_text = self._output(analysis_panel, 0, "Ergebnis")
+        self._forecast_text = self._output(analysis_panel, 1, "Forecast")
+        self._projection_text = self._output(analysis_panel, 2, "Fibonacci-Projektionen")
 
         chart_panel = ttk.Frame(self._content_pane)
-        chart_panel.columnconfigure(0, weight=1)
-        chart_panel.rowconfigure(1, weight=1)
+        for axis in range(2):
+            chart_panel.columnconfigure(axis, weight=1, uniform="charts")
+            chart_panel.rowconfigure(axis, weight=1, uniform="charts")
+        self._charts: dict[str, CandlestickChartView] = {}
+        for index, timeframe in enumerate(TIMEFRAMES):
+            view = CandlestickChartView(chart_panel, timeframe=timeframe.value)
+            row, column = divmod(index, 2)
+            view.grid(row=row, column=column, sticky="nsew", padx=3, pady=4)
+            self._charts[timeframe.value] = view
 
-        ttk.Label(chart_panel, text="Candlestick-Chart:").grid(
-            row=0, column=0, sticky="w", pady=(0, 4)
-        )
-        self._chart_view = CandlestickChartView(chart_panel)
-        self._chart_view.grid(row=1, column=0, sticky="nsew")
+        self._content_pane.add(analysis_panel, weight=0)
+        self._content_pane.add(chart_panel, weight=1)
 
-        self._content_pane.add(analysis_panel, weight=3)
-        self._content_pane.add(chart_panel, weight=2)
+    @staticmethod
+    def _output(panel: ttk.Frame, column: int, title: str) -> tk.Text:
+        panel.columnconfigure(column, weight=1, uniform="outputs")
+        ttk.Label(panel, text=title).grid(row=0, column=column, sticky="w")
+        output = tk.Text(panel, width=1, height=3, wrap="word", state="disabled")
+        output.grid(row=1, column=column, sticky="nsew", padx=3)
+        return output
 
     def _select_file(self) -> None:
         self._controller.on_select_file()
+
+    def _select_four(self) -> None:
+        paths = filedialog.askopenfilenames(
+            title="5m, 15m, 1h und 4h auswählen", filetypes=(("CSV", "*.csv"),)
+        )
+        if not paths:
+            return
+        if len(paths) != len(TIMEFRAMES):
+            self.show_error("Bitte genau vier CSV-Dateien auswählen (5m, 15m, 1h, 4h).")
+            return
+        self._multi_paths = tuple(Path(path) for path in paths)
+        self._path_var.set("  ·  ".join(path.name for path in self._multi_paths))
+        for entry in self._range_entries:
+            entry.state(["!disabled"])
+        self._reset_output()
+        self.set_status("Von, Bis und as_of erforderlich · Beispiel 2026-01-01T08:00:00Z")
+
+    def _start_analysis(self) -> None:
+        selection = None
+        if self._multi_paths:
+            selection = _FourCsvSelection(
+                self._multi_paths, self._start_var.get(), self._end_var.get()
+            )
+        self._reset_output()
+        self._controller.on_start_analysis(selection)
 
     def prompt_csv_file(self) -> Path | None:
         selected = filedialog.askopenfilename(
@@ -381,7 +422,17 @@ class AnalysisDesktopTkApp:
         return Path(selected)
 
     def set_selected_path(self, path: Path) -> None:
+        self._multi_paths = ()
+        for entry in self._range_entries:
+            entry.state(["disabled"])
+        self._reset_output()
         self._path_var.set(str(path))
+
+    def _reset_output(self) -> None:
+        self.clear_chart()
+        self._confidence_var.set("-")
+        for output in (self._result_text, self._forecast_text, self._projection_text):
+            self._set_text(output, "")
 
     def set_status(self, value: str) -> None:
         self._status_var.set(value)
@@ -390,10 +441,8 @@ class AnalysisDesktopTkApp:
         return self._as_of_var.get().strip()
 
     def set_start_enabled(self, enabled: bool) -> None:
-        if enabled:
-            self._analyze_button.state(["!disabled"])
-            return
-        self._analyze_button.state(["disabled"])
+        for button in (self._analyze_button, self._single_button, self._multi_button):
+            button.state(["!disabled" if enabled else "disabled"])
 
     def render_presentation(self, presentation: DesktopAnalysisPresentation) -> None:
         self._status_var.set(presentation.status)
@@ -406,10 +455,19 @@ class AnalysisDesktopTkApp:
         messagebox.showerror("Analysefehler", message)
 
     def render_chart(self, chart_data: ChartDataContract) -> None:
-        self._chart_view.render_contract(chart_data)
+        available = {item.timeframe: i for i, item in enumerate(chart_data.timeframe_data)}
+        # A single-file analysis can also use timeframes outside the four-CSV set.
+        if len(available) == 1 and available.keys().isdisjoint(self._charts):
+            available = {TIMEFRAMES[0].value: 0}
+        for slot, view in self._charts.items():
+            if slot in available:
+                view.render_contract(chart_data, timeframe_index=available[slot])
+            else:
+                view.clear()
 
     def clear_chart(self) -> None:
-        self._chart_view.clear()
+        for view in self._charts.values():
+            view.clear()
 
     def schedule_after(self, delay_ms: int, callback: Callable[[], None]) -> None:
         self._root.after(delay_ms, callback)
@@ -460,14 +518,35 @@ def run_analysis_from_csv(
     return app.run_with_optional_forecast(request)
 
 
+def _run_four_csv(
+    selection: _FourCsvSelection, as_of: datetime | None
+) -> AnalysisApplicationResult:
+    try:
+        start = parse_optional_utc_as_of(selection.start)
+        end = parse_optional_utc_as_of(selection.end)
+    except ValueError as error:
+        message = "Von und Bis müssen UTC-Zeitpunkte im ISO-8601-Format sein."
+        raise ValueError(message) from error
+    if start is None or end is None or as_of is None:
+        message = "Vier CSV-Dateien erfordern Von, Bis und as_of in UTC."
+        raise ValueError(message)
+    app, request = build_multi_csv_analysis_application(
+        csv_paths=selection.paths, start_time=start, end_time=end, as_of=as_of
+    )
+    return app.run_with_optional_forecast(request)
+
+
 def present_csv_analysis(
-    csv_path: Path,
+    csv_path: Path | _FourCsvSelection,
     as_of: datetime | None = None,
 ) -> DesktopAnalysisPresentation:
     """Run the CSV analysis flow and return a UI-ready presentation model."""
 
     try:
-        result = run_analysis_from_csv(csv_path, as_of=as_of)
+        if isinstance(csv_path, _FourCsvSelection):
+            result = _run_four_csv(csv_path, as_of)
+        else:
+            result = run_analysis_from_csv(csv_path, as_of=as_of)
     except (DomainError, OSError, ValueError) as error:
         message = human_readable_error(error)
         return DesktopAnalysisPresentation(

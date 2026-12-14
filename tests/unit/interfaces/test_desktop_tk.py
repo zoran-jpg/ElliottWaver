@@ -13,6 +13,12 @@ from typing import ClassVar, Protocol, TypedDict
 import pytest
 from tests.unit.application.forecast.test_forecast_engine import make_analysis_response
 from tests.unit.domain.context.helpers import make_selected_wave_candidate
+from tests.unit.infrastructure.market_data.test_multi_csv_market_data_provider import (
+    CUTOFF,
+    END,
+    START,
+    synthetic_sources,
+)
 
 from elliottwaver.application import AnalysisApplicationResult
 from elliottwaver.application.analysis import (
@@ -52,6 +58,7 @@ from elliottwaver.interfaces.desktop_tk import (
     CsvAnalysisRequestSpec,
     DesktopAnalysisController,
     DesktopAnalysisPresentation,
+    _FourCsvSelection,
     build_analysis_request,
     build_invalid_as_of_presentation,
     format_analysis_overview,
@@ -1952,7 +1959,10 @@ def test_analysis_desktop_tk_app_methods_and_dialog_flow(
             )
         )
         assert len(pane_names) == 2
-        assert app._chart_view.master in {root.nametowidget(name) for name in pane_names}
+        assert tuple(app._charts) == ("5m", "15m", "1h", "4h")
+        for index, view in enumerate(app._charts.values()):
+            assert view.master in {root.nametowidget(name) for name in pane_names}
+            assert (view.grid_info()["row"], view.grid_info()["column"]) == divmod(index, 2)
 
         called: list[str] = []
         app.schedule_after(0, lambda: called.append("scheduled"))
@@ -1994,3 +2004,97 @@ def test_launch_analysis_desktop_builds_app_and_runs_mainloop(
 
     assert app_roots == [root]
     assert root.mainloop_calls == 1
+
+
+def _wait_for_chart_layout(
+    root: tk.Tk, app: AnalysisDesktopTkApp, previous: dict[str, int] | None = None
+) -> dict[str, int]:
+    """Process native map/configure events before measuring the actual chart widgets."""
+    ready = tk.BooleanVar(master=root)
+
+    def check_layout(_event: tk.Event[tk.Misc] | None = None) -> None:
+        if all(
+            view._canvas.winfo_viewable()
+            and view._canvas.winfo_height() > 1
+            and view._canvas.winfo_width() == view.winfo_width() > 1
+            and (previous is None or view.winfo_width() != previous[name])
+            for name, view in app._charts.items()
+        ):
+            ready.set(True)
+
+    # Idle callbacks alone can leave a newly created Windows widget at 1x1.
+    bindings = {
+        event: root.bind(event, check_layout, add="+") for event in ("<Map>", "<Configure>")
+    }
+    timeout = root.after(5000, ready.set, False)
+    try:
+        check_layout()
+        if not ready.get():
+            root.wait_variable(ready)
+        assert ready.get(), {
+            name: (view.winfo_geometry(), view._canvas.winfo_geometry(), view.winfo_ismapped())
+            for name, view in app._charts.items()
+        }
+        return {name: view.winfo_width() for name, view in app._charts.items()}
+    finally:
+        root.after_cancel(timeout)
+        for event, binding in bindings.items():
+            root.unbind(event, binding)
+
+
+def test_four_csv_cockpit_preserves_cutoff_and_clears_absent_frames(tmp_path: Path) -> None:
+    paths = synthetic_sources(tmp_path, count=3)
+    selection = _FourCsvSelection(paths[::-1], START.isoformat(), END.isoformat())
+    target = _FakeView(as_of_input=CUTOFF.isoformat())
+    controller = DesktopAnalysisController(view=target, thread_factory=_FakeThread)
+    controller.on_start_analysis(selection)
+    _FakeThread.instances[-1].run_target()
+    assert not target.chart_payloads
+    target.run_all_scheduled()
+    assert not target.errors
+    (contract,) = target.chart_payloads
+    assert len(contract.timeframe_data) == 4
+    for data in contract.timeframe_data:
+        assert data.effective_as_of == CUTOFF
+        assert len(data.candles) == 2
+        assert all(candle.opened_at < CUTOFF for candle in data.candles)
+    root = tk.Tk()
+    try:
+        app = AnalysisDesktopTkApp(root)
+        app.render_chart(replace(contract, timeframe_data=contract.timeframe_data[::-1]))
+        root.deiconify()
+        initial_widths = _wait_for_chart_layout(root, app)
+        for data in contract.timeframe_data:
+            view = app._charts[data.timeframe]
+            assert view._active_timeframe_data() is data
+            assert view._canvas.find_all()
+        root.geometry("900x640")
+        resized_widths = _wait_for_chart_layout(root, app, initial_widths)
+        for name, view in app._charts.items():
+            assert 1 < resized_widths[name] < initial_widths[name]
+            assert view.winfo_height() > 1
+        hour = next(data for data in contract.timeframe_data if data.timeframe == "1h")
+        app.render_chart(replace(contract, timeframe_data=(hour,)))
+        assert app._charts["1h"]._active_timeframe_data() is hour
+        assert app._charts["5m"]._active_timeframe_data() is None
+        app.clear_chart()
+        assert all(view._contract is None for view in app._charts.values())
+        daily = replace(hour, timeframe="1d")
+        app.render_chart(replace(contract, timeframe_data=(daily,)))
+        assert app._charts["5m"]._active_timeframe_data() is daily
+        assert app._charts["5m"]._title.get().startswith("1d")
+    finally:
+        root.destroy()
+
+
+def test_four_csv_requires_explicit_utc_range_and_cutoff(tmp_path: Path) -> None:
+    selection = _FourCsvSelection(synthetic_sources(tmp_path), START.isoformat(), END.isoformat())
+    for source, cutoff in (
+        (selection, None),
+        (replace(selection, start=""), CUTOFF),
+        (replace(selection, end="2026-01-02T00:00:00"), CUTOFF),
+    ):
+        result = present_csv_analysis(source, cutoff)
+        assert result.error_text is not None
+        assert "UTC" in result.error_text
+        assert result.chart_data is None

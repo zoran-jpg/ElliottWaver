@@ -1,10 +1,11 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from itertools import combinations
 from typing import Any
+from unittest.mock import Mock
 
 import pytest
 
@@ -168,6 +169,8 @@ class _FakeBoolVar:
 def _view_stub(*, with_contract: bool) -> Any:
     view: Any = object.__new__(CandlestickChartView)
     view._canvas = _FakeCanvas()
+    view._slot = "5m"
+    view._title = Mock()
     view._timeframe_index = 0
     view._contract = _contract() if with_contract else None
     view._viewport = ChartViewport.initial(3, visible_count=3)
@@ -1675,3 +1678,23 @@ def test_chart_view_canvas_configure_triggers_render() -> None:
     view._on_canvas_configure(object())
 
     assert calls == ["render"]
+
+
+def test_chart_selection_is_local_and_invalid_index_clears_previous_data() -> None:
+    base = _contract()
+    hour = base.timeframe_data[0]
+    short = replace(hour, timeframe="5m", candles=hour.candles[:1])
+    contract = replace(base, timeframe_data=(hour, short))
+    first = _view_stub(with_contract=False)
+    second = _view_stub(with_contract=False)
+    first.render_contract(contract)
+    second.render_contract(contract, timeframe_index=1)
+    assert first._active_timeframe_data() is hour
+    assert second._active_timeframe_data() is short
+    assert second._viewport.total_candles == 1
+    second._title.set.assert_called_with("5m  ·  EURUSD")
+    second.render_contract(contract, timeframe_index=-1)
+    assert second._contract is None
+    assert second._viewport.total_candles == 0
+    assert "Keine Chart-Daten" in second._canvas.texts[-1][2]
+    assert first._viewport.total_candles == 3

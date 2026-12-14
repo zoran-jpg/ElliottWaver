@@ -1,5 +1,23 @@
 # ElliottWaver - Engineering Handover
 
+## SLOBODA-FT-01 R2 — Tk geometry regression on Windows
+
+Starting point `cf5643e641a510812240131d8647509faea502ff` on `feature/ft-01-four-chart-cockpit`, draft PR #16. No merge authorized.
+
+- The reported Windows failure compared two 1-pixel widths after idle processing only. In a Linux Tk probe the unmapped 5m view was 1 pixel wide. Configure events yielded 572 × 272 at a window size of 1180 × 812 and 432 × 186 at 900 × 640. Linux processed these events during idle processing, so the Windows failure was not reproduced locally.
+- The test now waits for mapped, laid-out canvases via Map and Configure events with a five-second failure deadline per measurement. It requires all four charts to shrink strictly and rejects placeholder dimensions. The cutoff and missing-data assertions remain intact. No product, dependency or workflow changes.
+- Python 3.12.14 on Linux with Tk passed Ruff lint, formatting (151 files), mypy (150 files) and `python -m pytest -x` (685 passed in 202.72 s, 92.43% combined coverage). The R1 screenshot still covers the unchanged product. See the exact R2 head checks on PR #16 for the Windows result.
+
+## SLOBODA-FT-01 R1 — Four-chart cockpit (2026-12-14)
+
+Baseline `44d7628b4006281e75eb8bc9802b5d3b55be7aa4` on `main`. Work branch `feature/ft-01-four-chart-cockpit`. The PO authorized a draft PR only. No merge.
+
+- The desktop maps the immutable chart payload by timeframe into independent 5m, 15m, 1h and 4h views. Missing frames clear their view. Other single-file intervals use the first panel with the actual interval displayed.
+- For four files, select one CSV per interval with a shared symbol and overlapping data. Enter explicit ISO 8601 UTC values for Von, Bis and as_of. The existing multi-CSV factory builds one request on the worker. Queue polling applies results on the Tk thread. Single-file analysis still accepts an optional cutoff.
+- Local Linux checks with Python 3.12 passed. `python -m ruff check .`, `python -m ruff format --check .` (151 files), `python -m mypy src tests` (150 files) and `python -m pytest -x` (685 passed in 213.90 s, 92.43% combined statement and branch coverage). Tests include shuffled and missing frames, viewport isolation, resizing, cutoff filtering, invalid UTC inputs and existing causality checks.
+- Visual check on the Cloud desktop at 1180 × 812 used four synthetic DEMO CSVs, 30 bars each, from 2026-01-01T00:00:00Z through 2026-01-06T00:00:00Z with cutoff at the end. The application returned partial results at confluence and displayed no forecast or projections. Verified empty panels, four charts, independent 5m zoom and 4h overlay toggles. Dense overlays can obscure individual labels. Screenshot cockpit.jpg SHA-256 `aea1575f02b96b2a21e16d3a246af391ebce5bf7b684d584b609c0302f4a8ba6` is delivered separately.
+- At commit preparation the remote CI and PO review are pending. Use the draft PR checks on the exact commit for remote evidence.
+
 ## GOV-EP17-001 – PO decision and integration preparation (2026-12-13)
 
 PO approved model A: explicit package-scoped bundled approvals, conditional pre-approved merges only for eligible test/documentation-only packages. Product and governance merges require separate approval. This package synchronizes the five named governance documents; no product, test, CI or roadmap change. The new rule takes effect only after separately approved integration and applicable quality/CI validation. Evidence for this delta is recorded separately; no new test or CI result is asserted here. Historical approvals remain unchanged.
