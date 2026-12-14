@@ -259,39 +259,45 @@ class ChartViewport:
 class CandlestickChartView(ttk.Frame):
     """Tk chart widget that renders candlesticks from CHART-001 contract data."""
 
-    def __init__(self, master: tk.Misc) -> None:
+    def __init__(self, master: tk.Misc, *, timeframe: str = "") -> None:
         super().__init__(master)
 
-        self._canvas = tk.Canvas(self, background="#10141c", highlightthickness=0)
+        self._canvas = tk.Canvas(
+            self, width=200, height=140, background="#10141c", highlightthickness=0
+        )
         controls = ttk.Frame(self)
         controls.grid(row=0, column=0, sticky="ew", pady=(0, 4))
-        ttk.Button(controls, text="<", width=3, command=self.pan_left).grid(row=0, column=0)
-        ttk.Button(controls, text=">", width=3, command=self.pan_right).grid(
-            row=0, column=1, padx=(4, 0)
+        self._slot = timeframe
+        self._title = tk.StringVar(master=self, value=timeframe)
+        controls.columnconfigure(0, weight=1)
+        ttk.Label(controls, textvariable=self._title, font="TkHeadingFont", width=5).grid(
+            row=0, column=0, sticky="ew"
         )
-        ttk.Button(controls, text="+", width=3, command=self.zoom_in).grid(
-            row=0, column=2, padx=(10, 0)
+        actions = (
+            ("<", self.pan_left),
+            (">", self.pan_right),
+            ("+", self.zoom_in),
+            ("-", self.zoom_out),
+            ("Reset", self.reset_view),
         )
-        ttk.Button(controls, text="-", width=3, command=self.zoom_out).grid(
-            row=0, column=3, padx=(4, 0)
-        )
-        ttk.Button(controls, text="Reset", command=self.reset_view).grid(
-            row=0, column=4, padx=(10, 0)
-        )
+        for column, (text, action) in enumerate(actions, 1):
+            ttk.Button(controls, text=text, width=len(text) + 1, command=action).grid(
+                row=0, column=column, padx=1
+            )
         self._show_support_resistance_var = tk.BooleanVar(value=True)
         ttk.Checkbutton(
             controls,
-            text="S/R Zonen",
+            text="S/R",
             variable=self._show_support_resistance_var,
             command=self._render,
-        ).grid(row=0, column=5, padx=(10, 0))
+        ).grid(row=0, column=6, padx=(6, 0))
         self._show_candlestick_patterns_var = tk.BooleanVar(value=True)
         ttk.Checkbutton(
             controls,
-            text="Kerzenformationen",
+            text="Muster",
             variable=self._show_candlestick_patterns_var,
             command=self._render,
-        ).grid(row=0, column=6, padx=(10, 0))
+        ).grid(row=0, column=7, padx=(6, 0))
 
         self._canvas.grid(row=1, column=0, sticky="nsew")
         self.columnconfigure(0, weight=1)
@@ -304,14 +310,18 @@ class CandlestickChartView(ttk.Frame):
         self._canvas.bind("<Configure>", self._on_canvas_configure)
         self._canvas.bind("<MouseWheel>", self._on_mouse_wheel)
 
-    def render_contract(self, contract: ChartDataContract) -> None:
+    def render_contract(self, contract: ChartDataContract, *, timeframe_index: int = 0) -> None:
         """Render chart data for the currently selected timeframe."""
 
         _ensure_main_thread()
+        if not 0 <= timeframe_index < len(contract.timeframe_data):
+            self.clear()
+            return
+        data = contract.timeframe_data[timeframe_index]
         self._contract = contract
-        self._timeframe_index = 0
-        candles = self._active_candles()
-        self._viewport = ChartViewport.initial(len(candles))
+        self._timeframe_index = timeframe_index
+        self._title.set(f"{data.timeframe}  ·  {contract.symbol}")
+        self._viewport = ChartViewport.initial(len(data.candles))
         self._render()
 
     def clear(self) -> None:
@@ -319,8 +329,20 @@ class CandlestickChartView(ttk.Frame):
 
         _ensure_main_thread()
         self._contract = None
+        self._timeframe_index = 0
+        self._title.set(self._slot)
         self._viewport = ChartViewport.initial(0)
         self._canvas.delete("all")
+        self._draw_empty()
+
+    def _draw_empty(self) -> None:
+        self._canvas.create_text(
+            self._canvas.winfo_width() / 2,
+            self._canvas.winfo_height() / 2,
+            anchor="center",
+            fill="#c5cedd",
+            text="Keine Chart-Daten verfügbar",
+        )
 
     def reset_view(self) -> None:
         """Reset chart zoom and pan to default state."""
@@ -370,18 +392,13 @@ class CandlestickChartView(ttk.Frame):
         return self._contract.timeframe_data[self._timeframe_index]
 
     def _render(self) -> None:
+        _ensure_main_thread()
         timeframe_data = self._active_timeframe_data()
         candles = () if timeframe_data is None else timeframe_data.candles
         self._canvas.delete("all")
 
         if not candles:
-            self._canvas.create_text(
-                12,
-                12,
-                anchor="nw",
-                fill="#c5cedd",
-                text="Keine Chart-Daten verfuegbar.",
-            )
+            self._draw_empty()
             return
 
         width = max(self._canvas.winfo_width(), 200)
@@ -643,7 +660,7 @@ class CandlestickChartView(ttk.Frame):
                 time_label.y,
                 text=time_label.text,
                 fill="#c5cedd",
-                anchor="n",
+                anchor="ne" if time_label is time_labels[-1] and len(time_labels) > 1 else "n",
             )
         for price_label in price_labels:
             self._canvas.create_text(
@@ -1348,7 +1365,7 @@ def _build_time_axis_labels(
     plot_bottom: float,
     step: float,
 ) -> tuple[AxisLabel, ...]:
-    target_count = min(6, len(visible))
+    target_count = min(6, len(visible), max(1, int(step * len(visible) / 115)))
 
     labels: list[AxisLabel] = []
     for label_index in range(target_count):
