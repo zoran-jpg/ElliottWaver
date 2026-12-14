@@ -2006,6 +2006,42 @@ def test_launch_analysis_desktop_builds_app_and_runs_mainloop(
     assert root.mainloop_calls == 1
 
 
+def _wait_for_chart_layout(
+    root: tk.Tk, app: AnalysisDesktopTkApp, previous: dict[str, int] | None = None
+) -> dict[str, int]:
+    """Process native map/configure events before measuring the actual chart widgets."""
+    ready = tk.BooleanVar(master=root)
+
+    def check_layout(_event: tk.Event[tk.Misc] | None = None) -> None:
+        if all(
+            view._canvas.winfo_viewable()
+            and view._canvas.winfo_height() > 1
+            and view._canvas.winfo_width() == view.winfo_width() > 1
+            and (previous is None or view.winfo_width() != previous[name])
+            for name, view in app._charts.items()
+        ):
+            ready.set(True)
+
+    # Idle callbacks alone can leave a newly created Windows widget at 1x1.
+    bindings = {
+        event: root.bind(event, check_layout, add="+") for event in ("<Map>", "<Configure>")
+    }
+    timeout = root.after(5000, ready.set, False)
+    try:
+        check_layout()
+        if not ready.get():
+            root.wait_variable(ready)
+        assert ready.get(), {
+            name: (view.winfo_geometry(), view._canvas.winfo_geometry(), view.winfo_ismapped())
+            for name, view in app._charts.items()
+        }
+        return {name: view.winfo_width() for name, view in app._charts.items()}
+    finally:
+        root.after_cancel(timeout)
+        for event, binding in bindings.items():
+            root.unbind(event, binding)
+
+
 def test_four_csv_cockpit_preserves_cutoff_and_clears_absent_frames(tmp_path: Path) -> None:
     paths = synthetic_sources(tmp_path, count=3)
     selection = _FourCsvSelection(paths[::-1], START.isoformat(), END.isoformat())
@@ -2026,16 +2062,17 @@ def test_four_csv_cockpit_preserves_cutoff_and_clears_absent_frames(tmp_path: Pa
     try:
         app = AnalysisDesktopTkApp(root)
         app.render_chart(replace(contract, timeframe_data=contract.timeframe_data[::-1]))
-        root.update_idletasks()
+        root.deiconify()
+        initial_widths = _wait_for_chart_layout(root, app)
         for data in contract.timeframe_data:
             view = app._charts[data.timeframe]
             assert view._active_timeframe_data() is data
             assert view._canvas.find_all()
-        initial_width = app._charts["5m"].winfo_width()
         root.geometry("900x640")
-        root.update_idletasks()
-        assert 0 < app._charts["5m"].winfo_width() < initial_width
-        assert all(view.winfo_height() > 0 for view in app._charts.values())
+        resized_widths = _wait_for_chart_layout(root, app, initial_widths)
+        for name, view in app._charts.items():
+            assert 1 < resized_widths[name] < initial_widths[name]
+            assert view.winfo_height() > 1
         hour = next(data for data in contract.timeframe_data if data.timeframe == "1h")
         app.render_chart(replace(contract, timeframe_data=(hour,)))
         assert app._charts["1h"]._active_timeframe_data() is hour

@@ -1,5 +1,13 @@
 # ElliottWaver - Engineering Handover
 
+## SLOBODA-FT-01 R2 — Tk geometry regression on Windows
+
+Starting point `cf5643e641a510812240131d8647509faea502ff` on `feature/ft-01-four-chart-cockpit`, draft PR #16. No merge authorized.
+
+- The reported Windows failure compared two 1-pixel widths after idle processing only. In a Linux Tk probe the unmapped 5m view was 1 pixel wide. Configure events yielded 572 × 272 at a window size of 1180 × 812 and 432 × 186 at 900 × 640. Linux processed these events during idle processing, so the Windows failure was not reproduced locally.
+- The test now waits for mapped, laid-out canvases via Map and Configure events with a five-second failure deadline per measurement. It requires all four charts to shrink strictly and rejects placeholder dimensions. The cutoff and missing-data assertions remain intact. No product, dependency or workflow changes.
+- Python 3.12.14 on Linux with Tk passed Ruff lint, formatting (151 files), mypy (150 files) and `python -m pytest -x` (685 passed in 202.72 s, 92.43% combined coverage). The R1 screenshot still covers the unchanged product. See the exact R2 head checks on PR #16 for the Windows result.
+
 ## SLOBODA-FT-01 R1 — Four-chart cockpit (2026-12-14)
 
 Baseline `44d7628b4006281e75eb8bc9802b5d3b55be7aa4` on `main`. Work branch `feature/ft-01-four-chart-cockpit`. The PO authorized a draft PR only. No merge.
