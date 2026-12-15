@@ -1,5 +1,14 @@
 # ElliottWaver - Engineering Handover
 
+## SLOBODA-FT-02B.1 R1 — Intelligent CSV import
+
+Run `FT02B1.SEfs2A` on `feature/ft-02b1-intelligent-csv-import` from main `951aa76ca627a758ff411af82e62ebc3ae02f45a` (CI 49429550377). Draft for review. No merge authorized.
+
+- The folder picker checks direct local CSV children without recursion. Each file must describe one symbol and timeframe. The shared provider logic requires exactly one source per 5m, 15m, 1h and 4h for the same symbol. Ambiguity blocks analysis. Single-file and explicit four-file selection remain available.
+- The immutable preview reports nominal overlap segments, preserving gaps. The suggested start includes the opening of the slower candles covering the first common instant. End and as_of default to the final nominal interval end. These editable suggestions never establish availability. Manual edits survive reselection. Analysis still requires an explicit action and uses the existing factory, controller and causal filtering.
+- File work runs off the Tk thread. Generation checks discard superseded previews. The worker verifies directory membership and file identities, sizes, timestamps and SHA-256 digests around factory construction. Changed sources require a new preview. Same-folder links and junctions are rejected for CSV inputs. No source writes.
+- Linux with Tk, Python 3.12.14. Ruff check and format (151 files), mypy (150 files) and pytest -x passed. 711 tests in 213.30 s with 93.04% combined coverage. Native tests exercise the real widgets with the chooser return value supplied by the harness. Synthetic screenshots cover the preview, edited cutoff, analysis and duplicate 5m files. The two valid previews took 64.7 and 61.5 ms including polling for four 30-row files. Larger folders and storage devices may differ. No Windows visual inspection. Check the draft head for Ubuntu and Windows jobs.
+
 ## SLOBODA-FT-02A R3 — Time ticks and narrow charts
 
 Run `FT02A-R3.EY9YBJ` on `feature/ft-02a-visual-readability`, draft PR #17. Main baseline `26492a6cdf3cf68100de60529970001e6c07b0b3`, R2 parent `b602a84e1888f27fb61aa60a005026ec9d424f28`. No merge authorized.
