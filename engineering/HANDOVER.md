@@ -1,5 +1,24 @@
 # ElliottWaver - Engineering Handover
 
+## SLOBODA-FT-02A R3 — Time ticks and narrow charts
+
+Run `FT02A-R3.EY9YBJ` on `feature/ft-02a-visual-readability`, draft PR #17. Main baseline `26492a6cdf3cf68100de60529970001e6c07b0b3`, R2 parent `b602a84e1888f27fb61aa60a005026ec9d424f28`. No merge authorized.
+
+- REV-01 uses each candle primitive's UTC timestamp and wick center for the tick and text anchor. Outer labels extend inward and intermediate labels are centered. The planner reduces the number of labels until measured rectangles fit. Native tests compare marks, text positions and wicks across resize, zoom, pan and reset.
+- REV-02 keeps the measured price gutter check in the render planner. Only the dedicated insufficient-space subclass of ValueError clears the view and defers drawing until the next Configure event. Other validation errors propagate. Tests cover a 123 px boundary with enlarged text metrics and a long-price native resize from 942 to 120 px and back. Fibonacci formatting, contracts, domain logic and causality are unchanged.
+- Linux with Tk and Python 3.12.14 passed Ruff lint, format (151 files), mypy (150 files) and `python -m pytest -x` (700 passed in 200.33 s, 92.81% coverage). See the exact PR head for Windows and Ubuntu quality and wheel smoke checks.
+- Four synthetic CSVs at the R2 cutoff yielded 4, 5 and 6 ticks per panel at 900×640, 1280×720 and 1920×1080 respectively. All 60 marks matched wick centers exactly. No measured text collisions or clipping. R2/R3 PNG pairs cover the first two sizes. Full HD is geometry-only on the 1364×1024 display. Independent review and PO acceptance remain pending.
+
+## SLOBODA-FT-02A R2 — Visual readability
+
+Run `FT02A-R2.mD4ioC` on `feature/ft-02a-visual-readability` from main `26492a6cdf3cf68100de60529970001e6c07b0b3` (CI 49389557400). Draft for independent review. No merge authorized.
+
+- VIS-01/09 reserve separate axes and status space. Measured overlay boxes try nearby positions within the plot in deterministic order. Scenarios take precedence, followed by ranked waves, Fibonacci, patterns and optional support/resistance labels. Occupied positions can suppress lower-priority text. Anchors, analysis data and contracts remain unchanged.
+- VIS-02 samples up to six chronological UTC labels to fit the visible width. VIS-07 derives Decimal precision and gutter width from visible ticks. R2 restores the original two decimal places on Fibonacci overlays after R1 displayed 104 instead of 104.00. The existing assertion remains unchanged. VIS-08 wraps the complete pattern status above the plot when enabled.
+- Four synthetic CSVs with a 2026-01-06 00:00 UTC cutoff produced 16/12/4 overlapping text pairs and 7/3/3 clipped texts on the baseline at 900×640, 1280×720 and 1920×1080. All six counts were zero on R2. The external evidence includes paired screenshots at the first two sizes. Full HD was measured using Tk geometry only on a 1364×1024 display. These CSVs yield no Fibonacci projection. A separate render-model fixture verifies FIB 0.618 @ 104.00.
+- Linux, Python 3.12.14 with Tk. Ruff lint and formatting passed (151 files), mypy passed (150 files), and `python -m pytest -x` passed 696 tests in 208.00 s with 92.71% coverage. Tests include dense native layouts, resizing, zoom, pan, reset, toggles, price extremes and causality. Ten four-chart navigation cycles had stable reset item counts and a median of 12.8 ms. Long-term memory use and native Full HD inspection remain open. Dense labels may obscure candle details.
+- Check the draft PR head for Ubuntu and Windows quality and wheel smoke results. ATLAS review and PO acceptance remain pending.
+
 ## SLOBODA-FT-01 R2 — Tk geometry regression on Windows
 
 Starting point `cf5643e641a510812240131d8647509faea502ff` on `feature/ft-01-four-chart-cockpit`, draft PR #16. No merge authorized.

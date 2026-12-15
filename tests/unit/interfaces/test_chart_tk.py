@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import tkinter as tk
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -26,7 +27,10 @@ from elliottwaver.application.chart_contract import (
 from elliottwaver.interfaces.chart_tk import (
     CandlestickChartView,
     ChartViewport,
+    _Box,
     _ensure_main_thread,
+    _OverlayLayout,
+    _TextMetrics,
     build_chart_render_model,
 )
 
@@ -108,10 +112,17 @@ class _FakeCanvas:
         text: str,
         fill: str,
         anchor: str,
-    ) -> None:
-        _ = fill, anchor
+        width: int = 0,
+        font: str = "TkDefaultFont",
+    ) -> int:
+        _ = fill, anchor, width, font
         self.operations.append("text")
         self.texts.append((x, y, text))
+        return len(self.texts)
+
+    def bbox(self, item: int) -> tuple[int, int, int, int]:
+        x, y, text = self.texts[item - 1]
+        return int(x), int(y), int(x) + len(text) * 8, int(y) + 16
 
     def create_line(self, x1: float, y1: float, x2: float, y2: float, **_kwargs: object) -> None:
         self.operations.append("line")
@@ -169,6 +180,7 @@ class _FakeBoolVar:
 def _view_stub(*, with_contract: bool) -> Any:
     view: Any = object.__new__(CandlestickChartView)
     view._canvas = _FakeCanvas()
+    view._metrics = _TextMetrics()
     view._slot = "5m"
     view._title = Mock()
     view._timeframe_index = 0
@@ -1698,3 +1710,312 @@ def test_chart_selection_is_local_and_invalid_index_clears_previous_data() -> No
     assert second._viewport.total_candles == 0
     assert "Keine Chart-Daten" in second._canvas.texts[-1][2]
     assert first._viewport.total_candles == 3
+
+
+@pytest.mark.parametrize(
+    ("low", "high"),
+    [
+        ("1.10988", "1.11012"),
+        ("1.105", "1.145"),
+        ("0.000000000001", "0.000000000002"),
+        ("1E-40", "2E-40"),
+        ("9876543210.001", "9876543210.002"),
+        ("123456789012345678901.000000001", "123456789012345678901.000000002"),
+        ("1.11001", "1.11001"),
+        ("0", "0"),
+    ],
+)
+def test_price_ticks_are_distinct_and_fit_the_gutter(low: str, high: str) -> None:
+    candle = replace(
+        _candles()[0],
+        low_price=Decimal(low),
+        open_price=Decimal(low),
+        high_price=Decimal(high),
+        close_price=Decimal(high),
+    )
+    model = build_chart_render_model(
+        candles=(candle,), width=432, height=155, viewport=ChartViewport.initial(1)
+    )
+    prices = [Decimal(label.text) for label in model.price_labels]
+    assert len(prices) == 5
+    assert prices == sorted(set(prices))
+    assert all(tick.x >= _TextMetrics().measure(tick.text) for tick in model.price_labels)
+    assert model.candles == (candle,)
+    assert model.plot.left < model.primitives[0].x_center < model.plot.right
+
+
+def _dense_contract() -> ChartDataContract:
+    base = _contract()
+    start = base.generated_at
+    candles = tuple(
+        replace(
+            base.timeframe_data[0].candles[0],
+            opened_at=start + timedelta(hours=i),
+            open_price=Decimal("1.11"),
+            close_price=Decimal("1.11001"),
+            low_price=Decimal("1.10998"),
+            high_price=Decimal("1.11002"),
+        )
+        for i in range(96)
+    )
+    anchors = tuple(
+        ChartWaveAnchor(str(i), c.opened_at, c.high_price if i % 2 else c.low_price, str(i))
+        for i, c in enumerate(candles)
+        if i % 5 == 0
+    )
+    wave = ChartWave("w", "impulse", "primary", 1, anchors)
+    patterns = tuple(
+        ChartCandlestickPattern(
+            pattern_id=str(i),
+            pattern_type="engulfing",
+            short_label="ENG+",
+            direction="bullish",
+            started_at=a.timestamp,
+            ended_at=a.timestamp,
+            confirmed_at=None,
+            confirmation_status="unknown",
+            candle_timestamps=(a.timestamp,),
+            price_anchor=a.price,
+            context="neutral",
+            reasons=(),
+            geometric_score=Decimal("0.8"),
+        )
+        for i, a in enumerate(anchors)
+    )
+    frame = replace(
+        base.timeframe_data[0],
+        candles=candles,
+        selected_waves=(wave,),
+        candlestick_patterns=patterns,
+    )
+    return replace(
+        base,
+        timeframe_data=(frame,),
+        forecast_scenarios=(ChartForecastScenario("primary", "Wave 5", Decimal(72), (), ()),),
+        fibonacci_projections=(
+            ChartFibonacciProjection(Decimal("0.618"), Decimal("1.11"), "up", Decimal("0.00004")),
+        ),
+    )
+
+
+def test_time_ticks_follow_visible_utc_endpoints_and_width() -> None:
+    candles = _dense_contract().timeframe_data[0].candles
+    start = ChartViewport.initial(len(candles))
+    for viewport in (start, start.zoom(-20), start.zoom(-20).pan(-10), start.zoom(20)):
+        counts = []
+        for width in (432, 622, 942):
+            model = build_chart_render_model(
+                candles=candles, width=width, height=155, viewport=viewport
+            )
+            ticks = model.time_labels
+            counts.append(len(ticks))
+            assert ticks[0].text == model.candles[0].opened_at.strftime("%m-%d %H:%M")
+            assert ticks[-1].text == model.candles[-1].opened_at.strftime("%m-%d %H:%M")
+            edge = float(model.plot.left)
+            positions = {c.opened_at.strftime("%m-%d %H:%M"): c.x_center for c in model.primitives}
+            assert [tick.anchor for tick in ticks] == ["nw", *(["n"] * (len(ticks) - 2)), "ne"]
+            assert [tick.x for tick in ticks] == sorted({tick.x for tick in ticks})
+            for tick in ticks:
+                assert tick.x == positions[tick.text]
+                width_px = _TextMetrics().measure(tick.text)
+                left = tick.x - {"nw": 0, "n": width_px / 2, "ne": width_px}[tick.anchor]
+                assert left >= edge
+                edge = left + width_px
+            assert edge <= model.plot.right
+        assert counts[0] < counts[-1]
+
+
+def test_time_labels_reduce_to_latest_then_none_with_large_font() -> None:
+    candles = _dense_contract().timeframe_data[0].candles
+    metrics = _TextMetrics(lambda text: 16 * len(text), 32)
+    viewport = ChartViewport.initial(len(candles))
+    model = build_chart_render_model(
+        candles=candles, width=400, height=260, viewport=viewport, metrics=metrics
+    )
+    (tick,) = model.time_labels
+    assert tick.anchor == "ne"
+    assert tick.x == model.primitives[-1].x_center
+    assert tick.text == candles[-1].opened_at.strftime("%m-%d %H:%M")
+    narrow = build_chart_render_model(
+        candles=candles, width=220, height=260, viewport=viewport, metrics=metrics
+    )
+    assert not narrow.time_labels
+
+
+def test_dynamic_gutter_rejects_exact_boundary_and_view_recovers() -> None:
+    view = _view_stub(with_contract=True)
+    view._metrics = _TextMetrics(lambda text: 16 * len(text), 32)
+    # 108.00 measures 96 px. With 11 px left padding and 16 px right margin
+    # a 123 px canvas passes the static 72 px guard but has no plot width.
+    view._canvas.width = 123
+    with pytest.raises(ValueError, match="too small for chart labels"):
+        build_chart_render_model(
+            candles=_candles(),
+            width=123,
+            height=420,
+            viewport=view._viewport,
+            metrics=view._metrics,
+        )
+    view._render()
+    assert not view._canvas.lines
+    assert not view._canvas.texts
+    view._canvas.width = 900
+    view._on_canvas_configure(object())
+    assert view._canvas.lines
+    assert view._canvas.texts
+
+
+def test_view_propagates_unrelated_value_errors(monkeypatch: pytest.MonkeyPatch) -> None:
+    view = _view_stub(with_contract=True)
+    monkeypatch.setattr(
+        "elliottwaver.interfaces.chart_tk.build_chart_render_model",
+        Mock(side_effect=ValueError("invalid input")),
+    )
+    with pytest.raises(ValueError, match="invalid input"):
+        view._render()
+
+
+def _visible_text(canvas: tk.Canvas) -> list[tuple[str, tuple[int, int, int, int]]]:
+    result = []
+    for item in canvas.find_all():
+        if str(canvas.type(item)) != "text":
+            continue
+        bounds = canvas.bbox(item)
+        assert bounds is not None
+        x, y, right, bottom = bounds
+        assert 0 <= x < right <= canvas.winfo_width()
+        assert 0 <= y < bottom <= canvas.winfo_height()
+        options = canvas.itemconfigure(item)
+        assert options is not None
+        result.append((options["text"][-1], bounds))
+    for (_, (x, y, right, bottom)), (
+        _,
+        (other_x, other_y, other_right, other_bottom),
+    ) in combinations(result, 2):
+        assert right <= other_x or other_right <= x or bottom <= other_y or other_bottom <= y
+    return result
+
+
+def test_overlay_priority_at_edges_and_saturation() -> None:
+    view = _view_stub(with_contract=False)
+    layout = _OverlayLayout(view._canvas, _Box(50, 20, 120, 60), _TextMetrics())
+    layout.place("PRIMARY", "white", 50, 0)
+    layout.place("1", "blue", 50, 0)
+    layout.place("ENG+", "green", 50, 0)
+    layout.place("too long to fit", "gray", 120, 60)
+    assert view._canvas.texts == [(55, 22, "PRIMARY"), (55, 42, "1")]
+
+
+def _size_chart(root: tk.Tk, view: CandlestickChartView, width: int, height: int) -> None:
+    ready = tk.BooleanVar(master=root)
+
+    def configured(_event: tk.Event[tk.Misc]) -> None:
+        if view._canvas.winfo_viewable() and view._canvas.winfo_width() == width:
+            ready.set(True)
+
+    bindings = {event: root.bind(event, configured, add="+") for event in ("<Map>", "<Configure>")}
+    timer = root.after(5000, ready.set, False)
+    try:
+        view.place(x=0, y=0, width=width, height=height)
+        root.update()
+        if not (view._canvas.winfo_viewable() and view._canvas.winfo_width() == width):
+            root.wait_variable(ready)
+        assert view._canvas.winfo_viewable()
+        assert view._canvas.winfo_width() == width
+    finally:
+        root.after_cancel(timer)
+        for event, binding in bindings.items():
+            root.unbind(event, binding)
+
+
+def _assert_time_marks(view: CandlestickChartView) -> None:
+    canvas = view._canvas
+    viewport = view._viewport
+    visible = view._active_candles()[
+        viewport.start_index : viewport.start_index + viewport.visible_count
+    ]
+    times = [c.opened_at.strftime("%m-%d %H:%M") for c in visible]
+    wicks = [canvas.coords(item)[0] for item in canvas.find_withtag("candle-wick")]
+    marks: set[float] = set()
+    for item in canvas.find_withtag("time-mark"):
+        x, _, end, _ = canvas.coords(item)
+        assert x == end
+        marks.add(x)
+    actual: dict[str, float] = {}
+    for item in canvas.find_all():
+        if str(canvas.type(item)) == "text":
+            options = canvas.itemconfigure(item)
+            assert options is not None
+            text = options["text"][-1]
+            if text in times:
+                actual[text] = canvas.coords(item)[0]
+    expected = dict(zip(times, wicks, strict=True))
+    assert marks
+    assert marks == set(actual.values())
+    assert all(expected[text] == x for text, x in actual.items())
+
+
+def test_native_labels_remain_disjoint_after_resize_navigation_and_toggle() -> None:
+    root = tk.Tk()
+    try:
+        root.geometry("1000x500")
+        view = CandlestickChartView(root)
+        contract = _dense_contract()
+        view.render_contract(contract)
+        # Actual panel sizes of the 900x640, 1280x720 and 1920x1080 cockpit.
+        for width, height in ((432, 186), (622, 226), (942, 406), (432, 186)):
+            _size_chart(root, view, width, height)
+            _assert_time_marks(view)
+            initial = _visible_text(view._canvas)
+            assert any("PRIMARY:" in text for text, _ in initial)
+            assert any("PRIMARY#1" in text for text, _ in initial)
+            assert any("nicht verfuegbar" in text for text, _ in initial)
+            view.zoom_in()
+            _assert_time_marks(view)
+            assert _visible_text(view._canvas) != initial
+            view.pan_left()
+            _assert_time_marks(view)
+            assert _visible_text(view._canvas)
+            view.reset_view()
+            _assert_time_marks(view)
+            assert _visible_text(view._canvas) == initial
+            view._show_candlestick_patterns_var.set(False)
+            view._render()
+            hidden = _visible_text(view._canvas)
+            assert all("Kerzenformationen" not in text and "ENG+" not in text for text, _ in hidden)
+            view._show_candlestick_patterns_var.set(True)
+            view._render()
+            assert _visible_text(view._canvas) == initial
+            assert view._contract is contract
+    finally:
+        root.destroy()
+
+
+def test_native_long_prices_recover_after_narrow_resize() -> None:
+    base = _contract()
+    price = Decimal("123456789012345678901.000000001")
+    candle = replace(
+        _candles()[0],
+        open_price=price,
+        low_price=price,
+        close_price=price,
+        high_price=price + Decimal("0.001"),
+    )
+    frame = replace(base.timeframe_data[0], candles=(candle,))
+    root = tk.Tk()
+    errors: list[BaseException] = []
+    try:
+        root.report_callback_exception = lambda _kind, error, _trace: errors.append(error)
+        root.geometry("1000x500")
+        view = CandlestickChartView(root)
+        view.render_contract(replace(base, timeframe_data=(frame,)))
+        _size_chart(root, view, 942, 320)
+        initial = _visible_text(view._canvas)
+        assert any(text == candle.opened_at.strftime("%m-%d %H:%M") for text, _ in initial)
+        _size_chart(root, view, 120, 320)
+        assert not view._canvas.find_all()
+        _size_chart(root, view, 942, 320)
+        assert _visible_text(view._canvas) == initial
+        assert not errors
+    finally:
+        root.destroy()

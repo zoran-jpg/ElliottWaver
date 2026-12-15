@@ -6,14 +6,16 @@ import threading
 import tkinter as tk
 from dataclasses import dataclass
 from datetime import timedelta
-from decimal import Decimal
+from decimal import Decimal, localcontext
 from itertools import pairwise
+from tkinter import font as tkfont
 from tkinter import ttk
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from datetime import datetime
+    from typing import Literal
 
     from elliottwaver.application.chart_contract import (
         ChartCandle,
@@ -40,7 +42,6 @@ _DEFAULT_VISIBLE_SUPPORT_ZONES = 3
 _DEFAULT_VISIBLE_RESISTANCE_ZONES = 3
 _MAX_VISIBLE_ZONE_LIMIT = 5
 _SHOW_ZONE_LABELS_DEFAULT = False
-_ZONE_LABEL_MIN_VERTICAL_GAP = 14.0
 _ZONE_LABEL_MIN_HEIGHT = 3.0
 _ZONE_VISUAL_MIN_GAP_PIXELS = 6.0
 _ZONE_STRONG_OVERLAP_RATIO = 0.6
@@ -63,6 +64,73 @@ class CandlestickPrimitive:
     bullish: bool
 
 
+def _estimate_width(text: str) -> int:
+    """Conservative estimate for render plans built without a Tk interpreter."""
+    return len(text) * 8
+
+
+@dataclass(frozen=True, slots=True)
+class _TextMetrics:
+    measure: Callable[[str], int] = _estimate_width
+    height: int = 16
+
+
+_DEFAULT_METRICS = _TextMetrics()
+
+
+@dataclass(frozen=True, slots=True)
+class _Box:
+    left: int
+    top: int
+    right: int
+    bottom: int
+
+    def overlaps(self, other: _Box) -> bool:
+        return (
+            self.left < other.right
+            and self.right > other.left
+            and self.top < other.bottom
+            and self.bottom > other.top
+        )
+
+
+class _OverlayLayout:
+    """Place labels in priority order, without moving any chart primitives."""
+
+    def __init__(self, canvas: tk.Canvas, bounds: _Box, metrics: _TextMetrics) -> None:
+        self.canvas = canvas
+        self.bounds = bounds
+        self.metrics = metrics
+        self.occupied: list[_Box] = []
+
+    def place(self, text: str, color: str, x: float, y: float) -> None:
+        width = self.metrics.measure(text) + 10
+        height = self.metrics.height + 4
+        area = self.bounds
+        if width > area.right - area.left or height > area.bottom - area.top:
+            return
+
+        left = max(area.left, min(round(x - width / 2), area.right - width))
+        # Prefer above the anchor, then below and one more row on either side.
+        # Suppress the lower-priority text if all local candidates are occupied.
+        preferred = max(area.top, min(round(y) - height, area.bottom - height))
+        for offset in (0, 1, -1, 2):
+            top = preferred + offset * height
+            if top < area.top or top + height > area.bottom:
+                continue
+            box = _Box(left, top, left + width, top + height)
+            if any(box.overlaps(other) for other in self.occupied):
+                continue
+            self.occupied.append(box)
+            self.canvas.create_rectangle(
+                left + 1, top + 1, box.right - 1, box.bottom - 1, fill="#192434", outline=""
+            )
+            self.canvas.create_text(
+                left + 5, top + 2, text=text, fill=color, anchor="nw", font="TkDefaultFont"
+            )
+            return
+
+
 @dataclass(frozen=True, slots=True)
 class AxisLabel:
     """Axis label coordinates and content."""
@@ -73,9 +141,19 @@ class AxisLabel:
 
 
 @dataclass(frozen=True, slots=True)
+class _TimeLabel(AxisLabel):
+    anchor: Literal["nw", "n", "ne"]
+
+
+class _InsufficientSpaceError(ValueError):
+    """The current canvas cannot accommodate the measured chart layout."""
+
+
+@dataclass(frozen=True, slots=True)
 class ChartRenderModel:
     """Deterministic plan for rendering candles and axes."""
 
+    plot: _Box
     candles: tuple[ChartCandle, ...]
     primitives: tuple[CandlestickPrimitive, ...]
     swing_lines: tuple[SwingLinePrimitive, ...]
@@ -87,7 +165,7 @@ class ChartRenderModel:
     wave_labels: tuple[WaveLabelPrimitive, ...]
     fibonacci_lines: tuple[FibonacciLinePrimitive, ...]
     scenario_labels: tuple[AxisLabel, ...]
-    time_labels: tuple[AxisLabel, ...]
+    time_labels: tuple[_TimeLabel, ...]
     price_labels: tuple[AxisLabel, ...]
     min_price: Decimal
     max_price: Decimal
@@ -267,6 +345,8 @@ class CandlestickChartView(ttk.Frame):
         )
         controls = ttk.Frame(self)
         controls.grid(row=0, column=0, sticky="ew", pady=(0, 4))
+        font = tkfont.nametofont("TkDefaultFont", root=self)
+        self._metrics = _TextMetrics(font.measure, font.metrics("linespace"))
         self._slot = timeframe
         self._title = tk.StringVar(master=self, value=timeframe)
         controls.columnconfigure(0, weight=1)
@@ -401,44 +481,52 @@ class CandlestickChartView(ttk.Frame):
             self._draw_empty()
             return
 
-        width = max(self._canvas.winfo_width(), 200)
-        height = max(self._canvas.winfo_height(), 140)
-        model = build_chart_render_model(
-            candles=candles,
-            width=width,
-            height=height,
-            viewport=self._viewport,
-            swings=() if timeframe_data is None else timeframe_data.swings,
-            pivots=() if timeframe_data is None else timeframe_data.pivots,
-            selected_waves=() if timeframe_data is None else timeframe_data.selected_waves,
-            support_resistance_zones=()
-            if timeframe_data is None or not self._show_support_resistance_enabled()
-            else timeframe_data.support_resistance_zones,
-            candlestick_patterns=()
-            if timeframe_data is None or not self._show_candlestick_patterns_enabled()
-            else timeframe_data.candlestick_patterns,
-            forecast_scenarios=() if self._contract is None else self._contract.forecast_scenarios,
-            fibonacci_projections=()
-            if self._contract is None
-            else self._contract.fibonacci_projections,
-            effective_as_of=None if timeframe_data is None else timeframe_data.effective_as_of,
-        )
-
-        self._draw_axes(width=width, height=height)
-        self._draw_support_resistance_overlays(model.support_resistance_zones)
-        self._draw_candles(model.primitives)
-        self._draw_candlestick_pattern_overlays(model.candlestick_patterns)
-        self._draw_candlestick_pattern_status_hint(
+        width = self._canvas.winfo_width()
+        height = self._canvas.winfo_height()
+        if width <= _MARGIN_LEFT + _MARGIN_RIGHT:
+            return
+        header = self._draw_candlestick_pattern_status_hint(
             () if timeframe_data is None else timeframe_data.candlestick_patterns
         )
+        if height < header + 2 * self._metrics.height + _MARGIN_TOP + _MARGIN_BOTTOM:
+            return
+        try:
+            model = build_chart_render_model(
+                candles=candles,
+                width=width,
+                height=height,
+                viewport=self._viewport,
+                metrics=self._metrics,
+                header=header,
+                swings=() if timeframe_data is None else timeframe_data.swings,
+                pivots=() if timeframe_data is None else timeframe_data.pivots,
+                selected_waves=() if timeframe_data is None else timeframe_data.selected_waves,
+                support_resistance_zones=()
+                if timeframe_data is None or not self._show_support_resistance_enabled()
+                else timeframe_data.support_resistance_zones,
+                candlestick_patterns=()
+                if timeframe_data is None or not self._show_candlestick_patterns_enabled()
+                else timeframe_data.candlestick_patterns,
+                forecast_scenarios=()
+                if self._contract is None
+                else self._contract.forecast_scenarios,
+                fibonacci_projections=()
+                if self._contract is None
+                else self._contract.fibonacci_projections,
+                effective_as_of=None if timeframe_data is None else timeframe_data.effective_as_of,
+            )
+        except _InsufficientSpaceError:
+            # Keep the viewport and retry on the next canvas Configure event.
+            self._canvas.delete("all")
+            return
+
+        self._draw_axes(model.plot)
+        self._draw_support_resistance_overlays(model.support_resistance_zones)
+        self._draw_candles(model.primitives)
         self._draw_swing_overlays(model.swing_lines, model.pivot_markers, model.swing_markers)
-        self._draw_wave_overlays(model.wave_lines, model.wave_labels)
+        self._draw_wave_overlays(model.wave_lines)
         self._draw_fibonacci_overlays(model.fibonacci_lines)
-        self._draw_axis_and_scenario_labels(
-            model.time_labels,
-            model.price_labels,
-            model.scenario_labels,
-        )
+        self._draw_labels(model)
 
     def _draw_candles(self, primitives: tuple[CandlestickPrimitive, ...]) -> None:
         for candle_primitive in primitives:
@@ -448,6 +536,7 @@ class CandlestickChartView(ttk.Frame):
                 candle_primitive.x_center,
                 candle_primitive.wick_bottom,
                 fill="#d8dee9",
+                tags=("candle-wick",),
                 width=1,
             )
             fill = "#00b27a" if candle_primitive.bullish else "#e04f5f"
@@ -517,7 +606,6 @@ class CandlestickChartView(ttk.Frame):
     def _draw_wave_overlays(
         self,
         wave_lines: tuple[WaveLinePrimitive, ...],
-        wave_labels: tuple[WaveLabelPrimitive, ...],
     ) -> None:
         for wave_line in wave_lines:
             color = "#6bc1ff" if wave_line.selection_rank == 1 else "#9d84ff"
@@ -531,21 +619,10 @@ class CandlestickChartView(ttk.Frame):
                 dash=(6, 3),
             )
 
-        for wave_label in wave_labels:
-            color = "#8fd3ff" if wave_label.selection_rank == 1 else "#c0adff"
-            self._canvas.create_text(
-                wave_label.x,
-                wave_label.y,
-                text=wave_label.text,
-                fill=color,
-                anchor="s",
-            )
-
     def _draw_support_resistance_overlays(
         self,
         zones: tuple[SupportResistanceZonePrimitive, ...],
     ) -> None:
-        last_label_y: float | None = None
         for zone in zones:
             if zone.zone_type == "support":
                 fill = "#4bbfbf"
@@ -565,26 +642,6 @@ class CandlestickChartView(ttk.Frame):
                 stipple="gray75",
             )
 
-            label_y = zone.y_top + 2
-            if (
-                last_label_y is not None
-                and abs(label_y - last_label_y) < _ZONE_LABEL_MIN_VERTICAL_GAP
-            ):
-                continue
-            if zone.y_bottom - zone.y_top < _ZONE_LABEL_MIN_HEIGHT:
-                continue
-            if zone.label is None:
-                continue
-
-            self._canvas.create_text(
-                zone.x_end - 4,
-                label_y,
-                text=zone.label,
-                fill=outline,
-                anchor="ne",
-            )
-            last_label_y = label_y
-
     def _draw_fibonacci_overlays(
         self,
         fibonacci_lines: tuple[FibonacciLinePrimitive, ...],
@@ -599,33 +656,57 @@ class CandlestickChartView(ttk.Frame):
                 width=1,
                 dash=(4, 3),
             )
+
+    def _draw_labels(self, model: ChartRenderModel) -> None:
+        for tick in model.time_labels:
+            self._canvas.create_line(
+                tick.x,
+                model.plot.bottom,
+                tick.x,
+                model.plot.bottom + 4,
+                fill="#c5cedd",
+                tags=("time-mark",),
+            )
             self._canvas.create_text(
-                fibonacci_line.x_end - 4,
-                fibonacci_line.y - 2,
-                text=fibonacci_line.label,
-                fill="#ffd79a",
-                anchor="se",
+                tick.x,
+                tick.y,
+                text=tick.text,
+                fill="#c5cedd",
+                anchor=tick.anchor,
+                font="TkDefaultFont",
+            )
+        for price_tick in model.price_labels:
+            self._canvas.create_text(
+                price_tick.x,
+                price_tick.y,
+                text=price_tick.text,
+                fill="#c5cedd",
+                anchor="e",
+                font="TkDefaultFont",
             )
 
-    def _draw_candlestick_pattern_overlays(
-        self,
-        patterns: tuple[CandlestickPatternPrimitive, ...],
-    ) -> None:
-        for pattern in patterns:
-            self._canvas.create_text(
-                pattern.x,
-                pattern.y,
-                text=pattern.label,
-                fill=pattern.color,
-                anchor="s",
-            )
+        # Header and axes have their own space. The following order breaks ties.
+        labels = _OverlayLayout(self._canvas, model.plot, self._metrics)
+        for scenario in model.scenario_labels:
+            labels.place(scenario.text, "#d7deea", model.plot.left, scenario.y)
+        for wave in model.wave_labels:
+            color = "#8fd3ff" if wave.selection_rank == 1 else "#c0adff"
+            labels.place(wave.text, color, wave.x, wave.y)
+        for line in model.fibonacci_lines:
+            labels.place(line.label, "#ffd79a", line.x_end, line.y)
+        for pattern in model.candlestick_patterns:
+            labels.place(pattern.label, pattern.color, pattern.x, pattern.y)
+        for zone in model.support_resistance_zones:
+            if zone.label and zone.y_bottom - zone.y_top >= _ZONE_LABEL_MIN_HEIGHT:
+                color = "#5ad1d1" if zone.zone_type == "support" else "#f1bd83"
+                labels.place(zone.label, color, zone.x_end, zone.y_top)
 
     def _draw_candlestick_pattern_status_hint(
         self,
         patterns: tuple[ChartCandlestickPattern, ...],
-    ) -> None:
+    ) -> int:
         if not self._show_candlestick_patterns_enabled() or not patterns:
-            return
+            return 0
 
         statuses = {pattern.confirmation_status for pattern in patterns}
         if statuses == {"unknown"}:
@@ -640,52 +721,15 @@ class CandlestickChartView(ttk.Frame):
         else:
             text = "Kerzenformationen: geometrische Erkennung - zeitlicher Status gemischt."
 
-        self._canvas.create_text(
-            _MARGIN_LEFT,
-            _MARGIN_TOP,
-            text=text,
-            fill="#c5cedd",
-            anchor="nw",
+        item = self._canvas.create_text(
+            6, 3, text=text, width=self._canvas.winfo_width() - 12, fill="#c5cedd", anchor="nw"
         )
+        bounds = self._canvas.bbox(item)
+        return bounds[3] + 2
 
-    def _draw_axis_and_scenario_labels(
-        self,
-        time_labels: tuple[AxisLabel, ...],
-        price_labels: tuple[AxisLabel, ...],
-        scenario_labels: tuple[AxisLabel, ...],
-    ) -> None:
-        for time_label in time_labels:
-            self._canvas.create_text(
-                time_label.x,
-                time_label.y,
-                text=time_label.text,
-                fill="#c5cedd",
-                anchor="ne" if time_label is time_labels[-1] and len(time_labels) > 1 else "n",
-            )
-        for price_label in price_labels:
-            self._canvas.create_text(
-                price_label.x,
-                price_label.y,
-                text=price_label.text,
-                fill="#c5cedd",
-                anchor="e",
-            )
-        for scenario_label in scenario_labels:
-            self._canvas.create_text(
-                scenario_label.x,
-                scenario_label.y,
-                text=scenario_label.text,
-                fill="#d7deea",
-                anchor="nw",
-            )
-
-    def _draw_axes(self, *, width: int, height: int) -> None:
-        plot_left = _MARGIN_LEFT
-        plot_top = _MARGIN_TOP
-        plot_right = width - _MARGIN_RIGHT
-        plot_bottom = height - _MARGIN_BOTTOM
-        self._canvas.create_line(plot_left, plot_top, plot_left, plot_bottom, fill="#6b778d")
-        self._canvas.create_line(plot_left, plot_bottom, plot_right, plot_bottom, fill="#6b778d")
+    def _draw_axes(self, plot: _Box) -> None:
+        self._canvas.create_line(plot.left, plot.top, plot.left, plot.bottom, fill="#6b778d")
+        self._canvas.create_line(plot.left, plot.bottom, plot.right, plot.bottom, fill="#6b778d")
 
     def _on_canvas_configure(self, _event: tk.Event[tk.Misc]) -> None:
         self._render()
@@ -715,6 +759,8 @@ def build_chart_render_model(
     width: int,
     height: int,
     viewport: ChartViewport,
+    metrics: _TextMetrics = _DEFAULT_METRICS,
+    header: int = 0,
     swings: tuple[ChartSwing, ...] = (),
     pivots: tuple[ChartPivot, ...] = (),
     selected_waves: tuple[ChartWave, ...] = (),
@@ -731,7 +777,7 @@ def build_chart_render_model(
 
     if width <= _MARGIN_LEFT + _MARGIN_RIGHT or height <= _MARGIN_TOP + _MARGIN_BOTTOM:
         message = "canvas dimensions are too small for chart rendering"
-        raise ValueError(message)
+        raise _InsufficientSpaceError(message)
 
     ordered = tuple(sorted(candles, key=lambda candle: candle.opened_at))
     effective_viewport = viewport
@@ -751,12 +797,28 @@ def build_chart_render_model(
     min_price = min(lows)
 
     if max_price == min_price:
-        max_price = max_price + Decimal("1")
+        # Pad only the display scale. Keep the flat level centered and avoid
+        # adding a unit that can disappear at the current Decimal precision.
+        with localcontext() as context:
+            context.prec = max(context.prec, len(min_price.as_tuple().digits) + 4)
+            pad = Decimal(1).scaleb(min_price.adjusted() - 3)
+            min_price -= pad
+            max_price += pad
 
-    plot_left = _MARGIN_LEFT
-    plot_top = _MARGIN_TOP
+    plot_top = header + max(_MARGIN_TOP, metrics.height // 2 + 3)
+    plot_bottom = height - max(_MARGIN_BOTTOM, metrics.height + 10)
+    price_labels = _build_price_axis_labels(
+        min_price=min_price,
+        max_price=max_price,
+        plot_top=plot_top,
+        plot_bottom=plot_bottom,
+        metrics=metrics,
+    )
+    plot_left = int(price_labels[0].x) + 6
     plot_right = width - _MARGIN_RIGHT
-    plot_bottom = height - _MARGIN_BOTTOM
+    if plot_left >= plot_right or plot_bottom - plot_top < metrics.height + 4:
+        message = "canvas dimensions are too small for chart labels"
+        raise _InsufficientSpaceError(message)
     plot_width = plot_right - plot_left
     plot_height = plot_bottom - plot_top
 
@@ -822,18 +884,10 @@ def build_chart_render_model(
         plot_top=plot_top,
     )
 
-    time_labels = _build_time_axis_labels(
-        visible=visible, plot_left=plot_left, plot_bottom=plot_bottom, step=step
-    )
-    price_labels = _build_price_axis_labels(
-        min_price=min_price,
-        max_price=max_price,
-        plot_left=plot_left,
-        plot_top=plot_top,
-        plot_bottom=plot_bottom,
-    )
-
+    plot = _Box(plot_left, plot_top, plot_right, plot_bottom)
+    time_labels = _build_time_axis_labels(primitives, plot, metrics)
     return ChartRenderModel(
+        plot=plot,
         candles=visible,
         primitives=primitives,
         swing_lines=swing_lines,
@@ -1359,52 +1413,67 @@ def _build_scenario_labels(
 
 
 def _build_time_axis_labels(
-    *,
-    visible: tuple[ChartCandle, ...],
-    plot_left: float,
-    plot_bottom: float,
-    step: float,
-) -> tuple[AxisLabel, ...]:
-    target_count = min(6, len(visible), max(1, int(step * len(visible) / 115)))
-
-    labels: list[AxisLabel] = []
-    for label_index in range(target_count):
-        source_index = round((len(visible) - 1) * (label_index / max(target_count - 1, 1)))
-        candle = visible[source_index]
-        x = plot_left + (source_index + 0.5) * step
-        labels.append(
-            AxisLabel(
-                x=x,
-                y=plot_bottom + 6,
-                text=candle.opened_at.strftime("%m-%d %H:%M"),
-            )
-        )
-
-    return tuple(labels)
+    candles: tuple[CandlestickPrimitive, ...], plot: _Box, metrics: _TextMetrics
+) -> tuple[_TimeLabel, ...]:
+    # Keep every tick on its wick. Reduce density instead of shifting timestamps.
+    last = len(candles) - 1
+    for count in range(min(6, len(candles)), 0, -1):
+        labels: list[_TimeLabel] = []
+        previous_right = float(plot.left)
+        for index in range(count):
+            source = round(last * index / (count - 1)) if count > 1 else last
+            candle = candles[source]
+            text = candle.opened_at.strftime("%m-%d %H:%M")
+            width = metrics.measure(text)
+            x = candle.x_center
+            anchor: Literal["nw", "n", "ne"] = "n"
+            left = x - width / 2
+            if last and source == 0:
+                anchor, left = "nw", x
+            elif last and source == last:
+                anchor, left = "ne", x - width
+            if left < previous_right or left + width > plot.right:
+                break
+            labels.append(_TimeLabel(x, plot.bottom + 6, text, anchor))
+            # Include Tk text padding and rounding between adjacent rectangles.
+            previous_right = left + width + 8
+        else:
+            return tuple(labels)
+    return ()
 
 
 def _build_price_axis_labels(
     *,
     min_price: Decimal,
     max_price: Decimal,
-    plot_left: float,
     plot_top: float,
     plot_bottom: float,
+    metrics: _TextMetrics,
 ) -> tuple[AxisLabel, ...]:
-    label_count = 5
-    labels: list[AxisLabel] = []
-    for label_index in range(label_count):
-        ratio = label_index / (label_count - 1)
-        y = plot_bottom - ((plot_bottom - plot_top) * ratio)
-        value = min_price + ((max_price - min_price) * Decimal(str(ratio)))
-        labels.append(
-            AxisLabel(
-                x=plot_left - 6,
-                y=y,
-                text=f"{value:.2f}",
-            )
+    intervals = max(1, min(4, int((plot_bottom - plot_top) / (metrics.height + 4))))
+    with localcontext() as context:
+        # Keep small differences even when the integer part has many digits.
+        context.prec = max(
+            context.prec, len(min_price.as_tuple().digits) + 4, len(max_price.as_tuple().digits) + 4
         )
-    return tuple(labels)
+        step = (max_price - min_price) / intervals
+        places = max(2, -step.adjusted())
+        values = [min_price + step * i for i in range(intervals + 1)]
+        values[-1] = max_price
+        magnitude = max(abs(min_price), abs(max_price)).adjusted()
+        if places > context.prec or magnitude > context.prec:
+            precision = max(1, magnitude - step.adjusted() + 1)
+            texts = [f"{value:.{precision}E}" for value in values]
+        else:
+            texts = [f"{value:.{places}f}" for value in values]
+            # Half-even rounding can collapse adjacent ticks at an exact half cent.
+            if len(set(texts)) != len(values):
+                texts = [f"{value:.{places + 1}f}" for value in values]
+    x = max(_MARGIN_LEFT - 6, max(map(metrics.measure, texts)) + 5)
+    return tuple(
+        AxisLabel(x=x, y=plot_bottom - (plot_bottom - plot_top) * i / intervals, text=text)
+        for i, text in enumerate(texts)
+    )
 
 
 def _clamp_visible(visible_count: int, total_candles: int) -> int:
