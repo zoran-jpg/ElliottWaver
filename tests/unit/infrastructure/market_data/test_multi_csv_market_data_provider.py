@@ -10,6 +10,7 @@ from elliottwaver.core.shared.errors import DomainError
 from elliottwaver.infrastructure.market_data import CsvMarketDataProvider
 from elliottwaver.infrastructure.market_data.multi_csv_market_data_provider import (
     MultiCsvMarketDataProvider,
+    inspect_csv_folder,
 )
 
 if TYPE_CHECKING:
@@ -162,3 +163,69 @@ def test_overflow_after_valid_overlap_is_rejected(tmp_path: Path) -> None:
     _write_five_minutes(paths[1], CUTOFF - timedelta(minutes=5), datetime.max.replace(tzinfo=UTC))
     with pytest.raises(DomainError, match="exceeds the supported UTC range"):
         MultiCsvMarketDataProvider(paths)
+
+
+def test_folder_preview_uses_metadata_only_and_preserves_sources(tmp_path: Path) -> None:
+    paths = synthetic_sources(tmp_path)
+    renamed = paths[1].rename(tmp_path / "actually-4h.CSV")
+    sub = tmp_path / "nested"
+    sub.mkdir()
+    synthetic_sources(sub)
+    (tmp_path / "notes.txt").write_text("ignore", encoding="utf-8")
+    initial = {p: p.read_bytes() for p in tmp_path.iterdir() if p.is_file()}
+    preview = inspect_csv_folder(tmp_path)
+    assert preview.symbol == Symbol("EURUSD")
+    assert preview.paths == (renamed, paths[3], paths[0], paths[2])
+    assert preview.intervals == ((CUTOFF - timedelta(minutes=10), CUTOFF),)
+    assert preview.suggested_start == CUTOFF - timedelta(hours=4)
+    preview.require_unchanged()
+    assert {p: p.read_bytes() for p in initial} == initial
+
+
+@pytest.mark.parametrize("change", ["replace", "add", "delete"])
+def test_preview_rejects_source_changes(tmp_path: Path, change: str) -> None:
+    paths = synthetic_sources(tmp_path)
+    preview = inspect_csv_folder(tmp_path)
+    if change == "replace":
+        paths[0].write_bytes(paths[0].read_bytes().replace(b"104", b"103"))
+    elif change == "add":
+        (tmp_path / "extra.csv").write_bytes(paths[0].read_bytes())
+    else:
+        paths[2].unlink()
+    with pytest.raises(DomainError, match="geändert"):
+        preview.require_unchanged()
+
+
+def test_folder_rejects_missing_duplicate_and_conflicting_metadata(tmp_path: Path) -> None:
+    with pytest.raises(DomainError, match="Fehlend: 5m, 15m, 1h, 4h"):
+        inspect_csv_folder(tmp_path)
+    paths = synthetic_sources(tmp_path)
+    extra = tmp_path / "extra.csv"
+    extra.write_bytes(paths[1].read_bytes())
+    with pytest.raises(DomainError, match="Mehrdeutig: 5m"):
+        inspect_csv_folder(tmp_path)
+    paths[2].unlink()
+    with pytest.raises(DomainError, match=r"Fehlend: 4h.*Mehrdeutig: 5m"):
+        inspect_csv_folder(tmp_path)
+    extra.write_bytes(extra.read_bytes().replace(b"EURUSD", b"GBPUSD"))
+    with pytest.raises(DomainError, match="share one symbol"):
+        inspect_csv_folder(tmp_path)
+    extra.write_text("invalid", encoding="utf-8")
+    with pytest.raises(DomainError, match=r"extra\.csv: Ungültige"):
+        inspect_csv_folder(tmp_path)
+
+
+def test_preview_reports_disjoint_segments_and_never_fills_a_gap(tmp_path: Path) -> None:
+    paths = synthetic_sources(tmp_path)
+    minute = timedelta(minutes=1)
+    _write_five_minutes(paths[1], CUTOFF - 32 * minute, CUTOFF - minute)
+    preview = inspect_csv_folder(tmp_path)
+    assert preview.intervals == (
+        (CUTOFF - 30 * minute, CUTOFF - 27 * minute),
+        (CUTOFF - minute, CUTOFF),
+    )
+    with pytest.raises(DomainError, match="Keine gemeinsame"):
+        preview.require_overlap(CUTOFF - 27 * minute, CUTOFF - minute)
+    _write_five_minutes(paths[1], CUTOFF)
+    with pytest.raises(DomainError, match="no common nominal"):
+        inspect_csv_folder(tmp_path)

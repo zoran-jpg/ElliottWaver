@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import gc
+import threading
 import tkinter as tk
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from itertools import combinations
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from unittest.mock import Mock
 
 import pytest
@@ -33,6 +35,9 @@ from elliottwaver.interfaces.chart_tk import (
     _TextMetrics,
     build_chart_render_model,
 )
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 
 def _candles() -> tuple[ChartCandle, ...]:
@@ -1906,6 +1911,25 @@ def test_overlay_priority_at_edges_and_saturation() -> None:
     assert view._canvas.texts == [(55, 22, "PRIMARY"), (55, 42, "1")]
 
 
+@pytest.fixture(name="native_root")
+def native_root_fixture() -> Iterator[tk.Tk]:
+    """Keep the interpreter on its owning thread through collection of widget cycles."""
+    assert threading.current_thread() is threading.main_thread()
+    assert getattr(tk, "_default_root", None) is None
+    root = tk.Tk()
+    try:
+        yield root
+    finally:
+        # The desktop close test already destroys its own root.
+        if getattr(tk, "_default_root", None) is root:
+            root.destroy()
+        # Run after the test frame and monkeypatch references have been released,
+        # before a later CSV worker can collect Tk objects on another thread.
+        gc.collect()
+        assert getattr(tk, "_default_root", None) is None
+        assert not root.tk.call("after", "info")
+
+
 def _size_chart(root: tk.Tk, view: CandlestickChartView, width: int, height: int) -> None:
     ready = tk.BooleanVar(master=root)
 
@@ -1955,43 +1979,42 @@ def _assert_time_marks(view: CandlestickChartView) -> None:
     assert all(expected[text] == x for text, x in actual.items())
 
 
-def test_native_labels_remain_disjoint_after_resize_navigation_and_toggle() -> None:
-    root = tk.Tk()
-    try:
-        root.geometry("1000x500")
-        view = CandlestickChartView(root)
-        contract = _dense_contract()
-        view.render_contract(contract)
-        # Actual panel sizes of the 900x640, 1280x720 and 1920x1080 cockpit.
-        for width, height in ((432, 186), (622, 226), (942, 406), (432, 186)):
-            _size_chart(root, view, width, height)
-            _assert_time_marks(view)
-            initial = _visible_text(view._canvas)
-            assert any("PRIMARY:" in text for text, _ in initial)
-            assert any("PRIMARY#1" in text for text, _ in initial)
-            assert any("nicht verfuegbar" in text for text, _ in initial)
-            view.zoom_in()
-            _assert_time_marks(view)
-            assert _visible_text(view._canvas) != initial
-            view.pan_left()
-            _assert_time_marks(view)
-            assert _visible_text(view._canvas)
-            view.reset_view()
-            _assert_time_marks(view)
-            assert _visible_text(view._canvas) == initial
-            view._show_candlestick_patterns_var.set(False)
-            view._render()
-            hidden = _visible_text(view._canvas)
-            assert all("Kerzenformationen" not in text and "ENG+" not in text for text, _ in hidden)
-            view._show_candlestick_patterns_var.set(True)
-            view._render()
-            assert _visible_text(view._canvas) == initial
-            assert view._contract is contract
-    finally:
-        root.destroy()
+def test_native_labels_remain_disjoint_after_resize_navigation_and_toggle(
+    native_root: tk.Tk,
+) -> None:
+    root = native_root
+    root.geometry("1000x500")
+    view = CandlestickChartView(root)
+    contract = _dense_contract()
+    view.render_contract(contract)
+    # Actual panel sizes of the 900x640, 1280x720 and 1920x1080 cockpit.
+    for width, height in ((432, 186), (622, 226), (942, 406), (432, 186)):
+        _size_chart(root, view, width, height)
+        _assert_time_marks(view)
+        initial = _visible_text(view._canvas)
+        assert any("PRIMARY:" in text for text, _ in initial)
+        assert any("PRIMARY#1" in text for text, _ in initial)
+        assert any("nicht verfuegbar" in text for text, _ in initial)
+        view.zoom_in()
+        _assert_time_marks(view)
+        assert _visible_text(view._canvas) != initial
+        view.pan_left()
+        _assert_time_marks(view)
+        assert _visible_text(view._canvas)
+        view.reset_view()
+        _assert_time_marks(view)
+        assert _visible_text(view._canvas) == initial
+        view._show_candlestick_patterns_var.set(False)
+        view._render()
+        hidden = _visible_text(view._canvas)
+        assert all("Kerzenformationen" not in text and "ENG+" not in text for text, _ in hidden)
+        view._show_candlestick_patterns_var.set(True)
+        view._render()
+        assert _visible_text(view._canvas) == initial
+        assert view._contract is contract
 
 
-def test_native_long_prices_recover_after_narrow_resize() -> None:
+def test_native_long_prices_recover_after_narrow_resize(native_root: tk.Tk) -> None:
     base = _contract()
     price = Decimal("123456789012345678901.000000001")
     candle = replace(
@@ -2002,20 +2025,17 @@ def test_native_long_prices_recover_after_narrow_resize() -> None:
         high_price=price + Decimal("0.001"),
     )
     frame = replace(base.timeframe_data[0], candles=(candle,))
-    root = tk.Tk()
+    root = native_root
     errors: list[BaseException] = []
-    try:
-        root.report_callback_exception = lambda _kind, error, _trace: errors.append(error)
-        root.geometry("1000x500")
-        view = CandlestickChartView(root)
-        view.render_contract(replace(base, timeframe_data=(frame,)))
-        _size_chart(root, view, 942, 320)
-        initial = _visible_text(view._canvas)
-        assert any(text == candle.opened_at.strftime("%m-%d %H:%M") for text, _ in initial)
-        _size_chart(root, view, 120, 320)
-        assert not view._canvas.find_all()
-        _size_chart(root, view, 942, 320)
-        assert _visible_text(view._canvas) == initial
-        assert not errors
-    finally:
-        root.destroy()
+    root.report_callback_exception = lambda _kind, error, _trace: errors.append(error)
+    root.geometry("1000x500")
+    view = CandlestickChartView(root)
+    view.render_contract(replace(base, timeframe_data=(frame,)))
+    _size_chart(root, view, 942, 320)
+    initial = _visible_text(view._canvas)
+    assert any(text == candle.opened_at.strftime("%m-%d %H:%M") for text, _ in initial)
+    _size_chart(root, view, 120, 320)
+    assert not view._canvas.find_all()
+    _size_chart(root, view, 942, 320)
+    assert _visible_text(view._canvas) == initial
+    assert not errors

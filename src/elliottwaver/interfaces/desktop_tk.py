@@ -25,7 +25,11 @@ from elliottwaver.core.market import Symbol
 from elliottwaver.core.market import Timeframe as MarketTimeframe
 from elliottwaver.core.shared.errors import DomainError
 from elliottwaver.infrastructure.market_data import CsvMarketDataProvider
-from elliottwaver.infrastructure.market_data.multi_csv_market_data_provider import TIMEFRAMES
+from elliottwaver.infrastructure.market_data.multi_csv_market_data_provider import (
+    TIMEFRAMES,
+    CsvFolderPreview,
+    inspect_csv_folder,
+)
 from elliottwaver.interfaces.chart_tk import CandlestickChartView
 
 if TYPE_CHECKING:
@@ -111,6 +115,23 @@ class _FourCsvSelection:
     paths: tuple[Path, ...]
     start: str
     end: str
+    preview: CsvFolderPreview | None = None
+
+
+def _scan_folder(folder: Path, results: queue.Queue[CsvFolderPreview | str]) -> None:
+    """Only plain immutable data crosses the worker boundary."""
+    try:
+        results.put(inspect_csv_folder(folder))
+    except (DomainError, OSError, ValueError) as error:
+        details = str(error).removeprefix("Expected one CSV each for 5m, 15m, 1h and 4h. ")
+        messages = {
+            "CSV sources must share one symbol": "Unterschiedliche Symbole in den CSV-Dateien.",
+            "CSV sources have no common nominal time interval": "Kein gemeinsamer Zeitraum.",
+            "CSV sources must be distinct files": "Mehrere Einträge verweisen auf dieselbe Datei.",
+            "CSV sources changed during import": "CSV-Dateien während der Prüfung geändert.",
+            "Cannot read CSV sources consistently": "CSV-Dateien konnten nicht gelesen werden.",
+        }
+        results.put(messages.get(details, details))
 
 
 @dataclass(slots=True)
@@ -140,6 +161,10 @@ class DesktopAnalysisController:
     def __post_init__(self) -> None:
         if self.run_analysis_presentation is None:
             self.run_analysis_presentation = present_csv_analysis
+
+    @property
+    def analysis_running(self) -> bool:
+        return self._analysis_running
 
     def on_select_file(self) -> None:
         selected = self.view.prompt_csv_file()
@@ -277,10 +302,19 @@ class AnalysisDesktopTkApp:
         self._end_var = tk.StringVar()
         self._as_of_var = tk.StringVar(value="")
         self._confidence_var = tk.StringVar(value="-")
+        self._folder: Path | None = None
+        self._preview: CsvFolderPreview | None = None
+        self._generation = 0
+        self._manual: set[str] = set()
+        self._filling = False
+        self._times = {"Von": self._start_var, "Bis": self._end_var, "as_of": self._as_of_var}
         self._controller = DesktopAnalysisController(view=self)
         self._root.protocol("WM_DELETE_WINDOW", self._controller.on_close)
 
         self._build_layout()
+        for name, variable in self._times.items():
+            variable.trace_add("write", self._watch_time(name))
+        self._analyze_button.state(["disabled"])
 
     def _build_layout(self) -> None:
         frame = ttk.Frame(self._root, padding=12)
@@ -291,20 +325,7 @@ class AnalysisDesktopTkApp:
         frame.columnconfigure(1, weight=1)
         frame.rowconfigure(5, weight=1)
 
-        ttk.Label(frame, text="CSV-Datei:").grid(row=0, column=0, sticky="w")
-        ttk.Entry(frame, textvariable=self._path_var, state="readonly").grid(
-            row=0,
-            column=1,
-            sticky="ew",
-            padx=(8, 8),
-        )
-        sources = ttk.Frame(frame)
-        sources.grid(row=0, column=2)
-        self._single_button = ttk.Button(sources, text="Einzeldatei", command=self._select_file)
-        self._single_button.grid(row=0, column=0)
-        self._multi_button = ttk.Button(sources, text="4 CSV auswählen", command=self._select_four)
-        self._multi_button.grid(row=0, column=1, padx=(6, 0))
-
+        self._build_sources(frame)
         self._range_entries: list[ttk.Entry] = []
         times = ttk.Frame(frame)
         times.grid(row=1, column=0, columnspan=3, sticky="ew", pady=(6, 0))
@@ -317,7 +338,9 @@ class AnalysisDesktopTkApp:
             times.columnconfigure(column + 1, weight=1)
             entry = ttk.Entry(times, textvariable=variable, width=20)
             entry.grid(row=0, column=column + 1, sticky="ew")
-            if variable is not self._as_of_var:
+            if variable is self._as_of_var:
+                self._cutoff_entry = entry
+            else:
                 entry.state(["disabled"])
                 self._range_entries.append(entry)
 
@@ -375,6 +398,65 @@ class AnalysisDesktopTkApp:
 
         self._content_pane.add(analysis_panel, weight=0)
         self._content_pane.add(chart_panel, weight=1)
+        self._build_preview(frame)
+
+    def _build_sources(self, frame: ttk.Frame) -> None:
+        ttk.Label(frame, text="Quelle:").grid(row=0, column=0, sticky="w")
+        ttk.Entry(frame, textvariable=self._path_var, state="readonly").grid(
+            row=0,
+            column=1,
+            sticky="ew",
+            padx=(8, 8),
+        )
+        sources = ttk.Frame(frame)
+        sources.grid(row=0, column=2)
+        self._single_button = ttk.Button(sources, text="Einzeldatei", command=self._select_file)
+        self._single_button.grid(row=0, column=0)
+        self._multi_button = ttk.Button(sources, text="4 CSV auswählen", command=self._select_four)
+        self._multi_button.grid(row=0, column=1, padx=(6, 0))
+
+        self._folder_button = ttk.Button(
+            sources, text="Ordner auswählen", command=self._select_folder
+        )
+        self._folder_button.grid(row=0, column=2, padx=(6, 0))
+
+    def _build_preview(self, frame: ttk.Frame) -> None:
+        self._preview_panel = ttk.LabelFrame(frame, text=" Importvorschau ", padding=16)
+        self._preview_panel.columnconfigure(0, weight=1)
+        self._summary = tk.StringVar()
+        tk.Label(
+            self._preview_panel,
+            textvariable=self._summary,
+            font="TkHeadingFont",
+            background="#192434",
+            foreground="#ecf6ff",
+            padx=12,
+            pady=10,
+            anchor="w",
+            wraplength=760,
+        ).grid(row=0, column=0, sticky="ew")
+        self._files = ttk.Treeview(
+            self._preview_panel,
+            columns=("frame", "name"),
+            show="headings",
+            height=4,
+            selectmode="none",
+        )
+        self._files.heading("frame", text="Zeitrahmen", anchor="w")
+        self._files.heading("name", text="CSV-Datei", anchor="w")
+        self._files.column("frame", width=130, stretch=False)
+        self._files.grid(row=1, column=0, sticky="ew", pady=(12, 8))
+        self._files.tag_configure("alternate", background="#e6eef5", foreground="#14263a")
+        self._coverage = tk.StringVar()
+        ttk.Label(
+            self._preview_panel, textvariable=self._coverage, wraplength=800, justify="left"
+        ).grid(row=2, column=0, sticky="w")
+        self._hint = tk.StringVar()
+        ttk.Label(
+            self._preview_panel, textvariable=self._hint, wraplength=800, foreground="#245479"
+        ).grid(row=3, column=0, sticky="w", pady=8)
+        self._preview_panel.grid(row=5, column=0, columnspan=3, sticky="nsew", pady=(10, 0))
+        self._preview_panel.grid_remove()
 
     @staticmethod
     def _output(panel: ttk.Frame, column: int, title: str) -> tk.Text:
@@ -383,6 +465,123 @@ class AnalysisDesktopTkApp:
         output = tk.Text(panel, width=1, height=3, wrap="word", state="disabled")
         output.grid(row=1, column=column, sticky="nsew", padx=3)
         return output
+
+    def _watch_time(self, name: str) -> Callable[..., None]:
+        def changed(*_args: str) -> None:
+            if not self._filling:
+                self._manual.add(name)
+                if self._preview is not None and not self._controller.analysis_running:
+                    self._validate_times()
+
+        return changed
+
+    def _fill_times(self, values: tuple[str, str, str]) -> None:
+        self._filling = True
+        try:
+            for (name, variable), value in zip(self._times.items(), values, strict=True):
+                if name not in self._manual:
+                    variable.set(value)
+        finally:
+            self._filling = False
+
+    def _leave_folder(self) -> None:
+        self._generation += 1
+        self._folder = None
+        self._preview = None
+        self._preview_panel.grid_remove()
+        self._content_pane.grid()
+        self._fill_times(("", "", ""))
+        self._analyze_button.state(["!disabled"])
+
+    def _select_folder(self) -> None:
+        selected = filedialog.askdirectory(title="Ordner mit lokalen CSV-Dateien", mustexist=True)
+        if not selected:
+            return
+        self._leave_folder()
+        self._folder = Path(selected)
+        self._multi_paths = ()
+        self._path_var.set(selected)
+        self._reset_output()
+        self._analyze_button.state(["disabled"])
+        self._content_pane.grid_remove()
+        self._preview_panel.grid()
+        for item in self._files.get_children():
+            self._files.delete(item)
+        self._summary.set("CSV-Dateien werden geprüft ...")
+        self._coverage.set("")
+        self._hint.set("")
+        self.set_status("Metadaten und nominale Zeitabdeckung werden geprüft ...")
+        for entry in self._range_entries:
+            entry.state(["!disabled"])
+        results: queue.Queue[CsvFolderPreview | str] = queue.Queue()
+        threading.Thread(
+            target=_scan_folder, args=(self._folder, results), name="csv-preview", daemon=True
+        ).start()
+        self._poll_preview(self._generation, results)
+
+    def _poll_preview(self, generation: int, results: queue.Queue[CsvFolderPreview | str]) -> None:
+        if generation != self._generation:
+            return
+        try:
+            result = results.get_nowait()
+        except queue.Empty:
+            self.schedule_after(_POLL_INTERVAL_MS, lambda: self._poll_preview(generation, results))
+            return
+        if isinstance(result, str):
+            self._summary.set("Import nicht möglich")
+            self._coverage.set(result)
+            self.set_status("Bitte CSV-Quellen prüfen und Ordner erneut auswählen.")
+            return
+        self._preview = result
+        self._multi_paths = result.paths
+        self._summary.set(f"{result.symbol.value}   ·   Vier Zeitrahmen erkannt")
+        for index, (frame, path) in enumerate(zip(TIMEFRAMES, result.paths, strict=True)):
+            self._files.insert(
+                "", "end", values=(frame.value, path.name), tags=("alternate",) if index % 2 else ()
+            )
+        first = _format_utc_datetime(result.intervals[0][0])
+        last = _format_utc_datetime(result.intervals[-1][1])
+        gaps = len(result.intervals) - 1
+        self._coverage.set(
+            f"Gemeinsame nominale Abdeckung (UTC)   {first} bis {last}   ·   Lücken: {gaps}\n"
+            "Keine bestätigte Verfügbarkeit. Der Start berücksichtigt frühere Kerzenöffnungen."
+        )
+        if gaps:
+            gap_start, gap_end = result.intervals[0][1], result.intervals[1][0]
+            self._coverage.set(
+                self._coverage.get() + f"\nErste Lücke: {_format_utc_datetime(gap_start)} bis "
+                f"{_format_utc_datetime(gap_end)}"
+            )
+        self._fill_times((_format_utc_datetime(result.suggested_start), last, last))
+        self._validate_times()
+
+    def _validate_times(self) -> bool:
+        preview = self._preview
+        if preview is None:
+            return False
+        manual = ", ".join(name for name in self._times if name in self._manual)
+        self._hint.set(
+            f"Vorschlag für as_of: {_format_utc_datetime(preview.intervals[-1][1])}"
+            + (
+                f"   ·   Manuell beibehalten: {manual}"
+                if manual
+                else "   ·   Alle Zeiten editierbar"
+            )
+        )
+        try:
+            _selection_range(self._selection(), parse_optional_utc_as_of(self.get_as_of_input()))
+        except (ValueError, DomainError) as error:
+            self.set_status(str(error))
+            self._analyze_button.state(["disabled"])
+            return False
+        self.set_status("Auswahl gültig. Zeiten prüfen und Analyse starten.")
+        self._analyze_button.state(["!disabled"])
+        return True
+
+    def _selection(self) -> _FourCsvSelection:
+        return _FourCsvSelection(
+            self._multi_paths, self._start_var.get(), self._end_var.get(), self._preview
+        )
 
     def _select_file(self) -> None:
         self._controller.on_select_file()
@@ -396,6 +595,7 @@ class AnalysisDesktopTkApp:
         if len(paths) != len(TIMEFRAMES):
             self.show_error("Bitte genau vier CSV-Dateien auswählen (5m, 15m, 1h, 4h).")
             return
+        self._leave_folder()
         self._multi_paths = tuple(Path(path) for path in paths)
         self._path_var.set("  ·  ".join(path.name for path in self._multi_paths))
         for entry in self._range_entries:
@@ -404,11 +604,11 @@ class AnalysisDesktopTkApp:
         self.set_status("Von, Bis und as_of erforderlich · Beispiel 2026-01-01T08:00:00Z")
 
     def _start_analysis(self) -> None:
-        selection = None
-        if self._multi_paths:
-            selection = _FourCsvSelection(
-                self._multi_paths, self._start_var.get(), self._end_var.get()
-            )
+        if self._controller.analysis_running:
+            return
+        if self._folder is not None and not self._validate_times():
+            return
+        selection = self._selection() if self._multi_paths else None
         self._reset_output()
         self._controller.on_start_analysis(selection)
 
@@ -422,6 +622,7 @@ class AnalysisDesktopTkApp:
         return Path(selected)
 
     def set_selected_path(self, path: Path) -> None:
+        self._leave_folder()
         self._multi_paths = ()
         for entry in self._range_entries:
             entry.state(["disabled"])
@@ -441,10 +642,33 @@ class AnalysisDesktopTkApp:
         return self._as_of_var.get().strip()
 
     def set_start_enabled(self, enabled: bool) -> None:
-        for button in (self._analyze_button, self._single_button, self._multi_button):
+        for button in (
+            self._analyze_button,
+            self._single_button,
+            self._multi_button,
+            self._folder_button,
+        ):
             button.state(["!disabled" if enabled else "disabled"])
 
+        self._cutoff_entry.state(["!disabled" if enabled else "disabled"])
+        if self._multi_paths:
+            for entry in self._range_entries:
+                entry.state(["!disabled" if enabled else "disabled"])
+        if enabled and self._folder is not None and self._preview is None:
+            self._analyze_button.state(["disabled"])
+
     def render_presentation(self, presentation: DesktopAnalysisPresentation) -> None:
+        if self._folder is not None:
+            if presentation.error_text:
+                self._preview = None
+                self._summary.set("Analyse fehlgeschlagen · Ordner erneut auswählen")
+                self._coverage.set(presentation.error_text)
+                self._hint.set("")
+                self._content_pane.grid_remove()
+                self._preview_panel.grid()
+            else:
+                self._preview_panel.grid_remove()
+                self._content_pane.grid()
         self._status_var.set(presentation.status)
         self._confidence_var.set(presentation.confidence)
         self._set_text(self._result_text, presentation.result_text)
@@ -476,6 +700,7 @@ class AnalysisDesktopTkApp:
         self._root.update_idletasks()
 
     def close(self) -> None:
+        self._generation += 1
         self._root.destroy()
 
     @staticmethod
@@ -518,9 +743,9 @@ def run_analysis_from_csv(
     return app.run_with_optional_forecast(request)
 
 
-def _run_four_csv(
+def _selection_range(
     selection: _FourCsvSelection, as_of: datetime | None
-) -> AnalysisApplicationResult:
+) -> tuple[datetime, datetime, datetime]:
     try:
         start = parse_optional_utc_as_of(selection.start)
         end = parse_optional_utc_as_of(selection.end)
@@ -530,9 +755,28 @@ def _run_four_csv(
     if start is None or end is None or as_of is None:
         message = "Vier CSV-Dateien erfordern Von, Bis und as_of in UTC."
         raise ValueError(message)
+    if selection.preview is not None:
+        if selection.paths != selection.preview.paths:
+            message = "Die Auswahl stimmt nicht mit der Vorschau überein."
+            raise ValueError(message)
+        if start >= end:
+            message = "Von muss vor Bis liegen."
+            raise ValueError(message)
+        selection.preview.require_overlap(start, end)
+    return start, end, as_of
+
+
+def _run_four_csv(
+    selection: _FourCsvSelection, as_of: datetime | None
+) -> AnalysisApplicationResult:
+    start, end, as_of = _selection_range(selection, as_of)
+    if selection.preview is not None:
+        selection.preview.require_unchanged()
     app, request = build_multi_csv_analysis_application(
         csv_paths=selection.paths, start_time=start, end_time=end, as_of=as_of
     )
+    if selection.preview is not None:
+        selection.preview.require_unchanged()
     return app.run_with_optional_forecast(request)
 
 
