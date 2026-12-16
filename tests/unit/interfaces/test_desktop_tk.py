@@ -3,7 +3,7 @@ from __future__ import annotations
 import queue
 import threading
 import tkinter as tk
-from contextlib import suppress
+from contextlib import contextmanager
 from csv import DictReader
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
@@ -20,6 +20,7 @@ from tests.unit.infrastructure.market_data.test_multi_csv_market_data_provider i
     START,
     synthetic_sources,
 )
+from tests.unit.interfaces import test_chart_tk
 
 from elliottwaver.application import AnalysisApplicationResult
 from elliottwaver.application.analysis import (
@@ -77,7 +78,7 @@ from elliottwaver.interfaces.desktop_tk import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterator
 
 
 def _write_csv(path: Path, content: str) -> None:
@@ -1891,10 +1892,29 @@ def test_present_csv_analysis_unexpected_forecast_domain_error_is_not_masked(
     monkeypatch.setattr(ForecastEngine, "generate", original_generate)
 
 
+# Expose the shared pytest fixture under its declared name, native_root.
+native_root_fixture = test_chart_tk.native_root_fixture
+
+
+@contextmanager
+def _native_desktop(root: tk.Tk) -> Iterator[AnalysisDesktopTkApp]:
+    app = AnalysisDesktopTkApp(root)
+    try:
+        yield app
+    finally:
+        # Tcl variable callbacks outlive widget destruction and retain the whole app.
+        for variable in app._times.values():
+            for modes, command in variable.trace_info():
+                if modes == ("write",):
+                    variable.trace_remove("write", command)
+            assert not variable.trace_info()
+
+
 def test_analysis_desktop_tk_app_methods_and_dialog_flow(
+    native_root: tk.Tk,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    root = tk.Tk()
+    root = native_root
     root.withdraw()
 
     class _ControllerStub:
@@ -1927,9 +1947,7 @@ def test_analysis_desktop_tk_app_methods_and_dialog_flow(
         lambda title, message: errors.append((title, message)),
     )
 
-    try:
-        app = AnalysisDesktopTkApp(root)
-
+    with _native_desktop(root) as app:
         monkeypatch.setattr(
             "elliottwaver.interfaces.desktop_tk.filedialog.askopenfilename",
             lambda **_kwargs: "C:/data/candles.csv",
@@ -1981,9 +1999,6 @@ def test_analysis_desktop_tk_app_methods_and_dialog_flow(
         assert errors == [("Analysefehler", "boom")]
 
         app.close()
-    finally:
-        with suppress(tk.TclError):
-            root.destroy()
 
 
 def test_launch_analysis_desktop_builds_app_and_runs_mainloop(
@@ -2050,7 +2065,9 @@ def _wait_for_chart_layout(
             root.unbind(event, binding)
 
 
-def test_four_csv_cockpit_preserves_cutoff_and_clears_absent_frames(tmp_path: Path) -> None:
+def test_four_csv_cockpit_preserves_cutoff_and_clears_absent_frames(
+    native_root: tk.Tk, tmp_path: Path
+) -> None:
     paths = synthetic_sources(tmp_path, count=3)
     selection = _FourCsvSelection(paths[::-1], START.isoformat(), END.isoformat())
     target = _FakeView(as_of_input=CUTOFF.isoformat())
@@ -2066,9 +2083,8 @@ def test_four_csv_cockpit_preserves_cutoff_and_clears_absent_frames(tmp_path: Pa
         assert data.effective_as_of == CUTOFF
         assert len(data.candles) == 2
         assert all(candle.opened_at < CUTOFF for candle in data.candles)
-    root = tk.Tk()
-    try:
-        app = AnalysisDesktopTkApp(root)
+    root = native_root
+    with _native_desktop(root) as app:
         app.render_chart(replace(contract, timeframe_data=contract.timeframe_data[::-1]))
         root.deiconify()
         initial_widths = _wait_for_chart_layout(root, app)
@@ -2091,8 +2107,6 @@ def test_four_csv_cockpit_preserves_cutoff_and_clears_absent_frames(tmp_path: Pa
         app.render_chart(replace(contract, timeframe_data=(daily,)))
         assert app._charts["5m"]._active_timeframe_data() is daily
         assert app._charts["5m"]._title.get().startswith("1d")
-    finally:
-        root.destroy()
 
 
 def test_four_csv_requires_explicit_utc_range_and_cutoff(tmp_path: Path) -> None:
@@ -2129,7 +2143,7 @@ def _wait_for_import(root: tk.Tk, complete: Callable[[], bool]) -> None:
 
 
 def test_native_folder_preview_and_explicit_start(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    native_root: tk.Tk, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     paths = synthetic_sources(tmp_path)
     threads: list[threading.Thread] = []
@@ -2140,10 +2154,9 @@ def test_native_folder_preview_and_explicit_start(
 
     monkeypatch.setattr("elliottwaver.interfaces.desktop_tk.inspect_csv_folder", inspect)
     monkeypatch.setattr("tkinter.filedialog.askdirectory", lambda **_kw: str(tmp_path))
-    root = tk.Tk()
+    root = native_root
     errors: list[str] = []
-    try:
-        app = AnalysisDesktopTkApp(root)
+    with _native_desktop(root) as app:
         monkeypatch.setattr(app, "show_error", errors.append)
         app._folder_button.invoke()
         _wait_for_import(root, lambda: app._preview is not None)
@@ -2169,17 +2182,14 @@ def test_native_folder_preview_and_explicit_start(
             data = view._active_timeframe_data()
             assert data is not None
             assert data.effective_as_of == CUTOFF
-    finally:
-        root.destroy()
 
 
 def test_native_preserves_edits_cancel_and_newer_selection(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    native_root: tk.Tk, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     paths = synthetic_sources(tmp_path)
-    root = tk.Tk()
-    try:
-        app = AnalysisDesktopTkApp(root)
+    root = native_root
+    with _native_desktop(root) as app:
         monkeypatch.setattr("tkinter.filedialog.askdirectory", lambda **_kw: str(tmp_path))
         app._select_folder()
         app._start_var.set(START.isoformat())
@@ -2215,17 +2225,14 @@ def test_native_preserves_edits_cancel_and_newer_selection(
         app.set_selected_path(paths[0])
         assert not app._multi_paths
         assert app._as_of_var.get() == CUTOFF.isoformat()
-    finally:
-        root.destroy()
 
 
 def test_native_invalid_folder_disables_previous_selection(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    native_root: tk.Tk, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr("tkinter.filedialog.askdirectory", lambda **_kw: str(tmp_path))
-    root = tk.Tk()
-    try:
-        app = AnalysisDesktopTkApp(root)
+    root = native_root
+    with _native_desktop(root) as app:
         app.set_selected_path(tmp_path / "previous.csv")
         app._select_folder()
         _wait_for_import(root, lambda: "Fehlend" in app._coverage.get())
@@ -2233,8 +2240,6 @@ def test_native_invalid_folder_disables_previous_selection(
         app._start_analysis()
         assert app._controller._run_id == 0
         assert app._preview is None
-    finally:
-        root.destroy()
 
 
 def test_folder_changed_before_start_is_rejected(tmp_path: Path) -> None:

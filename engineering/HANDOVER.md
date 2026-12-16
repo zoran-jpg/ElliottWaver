@@ -1,5 +1,17 @@
 # ElliottWaver - Engineering Handover
 
+## SLOBODA-FT-02B.1 R3 — Native Tk test isolation
+
+Run `FT02B1-R3.AyHgMI` on `feature/ft-02b1-intelligent-csv-import`, [draft PR #18](https://github.com/zoran-jpg/ElliottWaver/pull/18). Main `951aa76ca627a758ff411af82e62ebc3ae02f45a`, R1 `0b18d8abfad5457d92da26d47b8f5c410131efc1`. No merge. R1 visual PO acceptance remains separate.
+
+- Preserved and reviewed both unstaged test files from R2 run `FT02B1-R2.H8bgMA`. The R3 delta against R1 is limited to this handover, `tests/unit/interfaces/test_chart_tk.py` and `tests/unit/interfaces/test_desktop_tk.py`. Product code, CSV rules, dependencies, CI and protected tests are unchanged.
+- R2 observed a surviving chart root, two widgets, a font and three variables before the next test. Desktop write callbacks also survived window destruction. Tcl aborted while a CSV worker was collecting garbage on Linux. Each native test now owns a fresh root. The fixture checks the main thread and default root, avoids destroying an already closed window, collects cycles on the owning thread and checks pending timers. The desktop context removes write traces on its three time variables. The test harness manages this cleanup. Product teardown in a longer-lived process remains a separate review question.
+- R3 replaces the redundant import alias (PLC0414) with a module import and explicit fixture binding. The decorator declares the pytest name `native_root`. No lint exclusions, retries or conditional skips. Compared ordered AST dumps of every assert in top-level test functions by name against R1 and the saved R2 copies. Chart 52 functions / 149 assertions, desktop 67 / 296, all identical.
+- Linux, Python 3.12.14, Tcl 9.0.4. Both original failures passed individually (`test_native_long_prices_recover_after_narrow_resize`, `test_native_preserves_edits_cancel_and_newer_selection`). Instrumented pytest with --setup-show passed seven cases in repository order (labels, long prices, dialog, four CSVs, preview/start, edits/cancel, invalid folder). Seven fixture setups and teardowns. All roots were created and destroyed on MainThread. No root bindings or pending after callbacks at destruction. Weak references and GC snapshots between cases and at suite exit showed zero surviving roots, widgets, fonts, variables or traces and no default root.
+- Local gates: python -m ruff check ., python -m ruff format --check . (151 files), python -m mypy src tests (150 files) and python -m pytest -x passed. 711 tests passed in 334.08 s, no skips or xfails, 93.04% coverage.
+- [R1 Windows job](https://github.com/zoran-jpg/ElliottWaver/actions/runs/49579350920/job/152678455544) failed reading init.tcl at Tk construction. The Linux probe did not reproduce that error. A passing Windows run would demonstrate execution on that runner without establishing causality. Verify the four post-push checks against the exact PR head in the ATLAS report.
+- OPT-FT02B1-001 for FT-02B.3: consider reusing main-thread teardown and checking for retained callbacks across native tests. No follow-up implementation here.
+
 ## SLOBODA-FT-02B.1 R1 — Intelligent CSV import
 
 Run `FT02B1.SEfs2A` on `feature/ft-02b1-intelligent-csv-import` from main `951aa76ca627a758ff411af82e62ebc3ae02f45a` (CI 49429550377). Draft for review. No merge authorized.
