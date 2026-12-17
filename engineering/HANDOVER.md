@@ -2289,3 +2289,10 @@ is_closed. Leere Stichtagsergebnisse bleiben zulässig. Spätere Zeilen können
 die strukturelle Gültigkeit herstellen. Bei bereits gültigen Quellen bleiben
 die kausalen Regeln für frühere Stichtage unverändert. Synthetische Tests
 prüfen Lücken, Grenzfälle, versetzte Öffnungen und unveränderte Anfragegrenzen.
+
+## SLOBODA IND-03A-INTEGRATION-R2-CONNECTOR — EMA20/50 candidate
+
+- PO authorized this one-time publication route on 2026-12-17. Base `fb2e1c7f0ec04b4882a504fc227a4d9b89db038c`; R1 checkout publication paused, no parallel push. Draft only; no merge authorized.
+- R6 patch SHA-256 `034b7d23f5a594f51d7286f9bdb9f5a239936e0b8a0c6dc8290335ada0ece74f`. Exact new source SHA-256 `bc7ba1231ddd7442abefa81d9a6d3beb3a06b174f6268088f4f4bc065eee2e0f`; exact new test SHA-256 `9ae8d4071a954567aa0bc4523c597125cfe6ced9c6121036485b3dfb76639d6c`. Pure EMA kernel only; no analysis, UI, data, forecast, dependencies or CI changes.
+- DOT's Linux R6 pytest report: Python 3.12.16, 736 passed (25 new), 93.14% overall coverage, 100% indicator module. ATLAS reviewed patch, hashes and reported evidence; no independent full-suite rerun. R1 preflight reports Ruff Format (153 files), Ruff Check and MyPy (152 source files) PASS at identical candidate bytes. Candidate Windows/Ubuntu quality and wheel jobs remain acceptance gates; verify all four on the exact draft head, at least 736 tests and branch coverage >=90% per quality job.
+- R2 publishes the verified artifact through the existing GitHub app without transferring credentials to the Cloud checkout. Only these two new files and this documentation addition are allowed. No merge, local checkout changes, RSI implementation or browser integration.
