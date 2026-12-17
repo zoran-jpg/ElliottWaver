@@ -1,4 +1,4 @@
-"""Pure EMA20/50 calculation on contiguous segments of confirmed closes."""
+"""Pure EMA20/50 and RSI14 calculations on contiguous segments of confirmed closes."""
 
 from __future__ import annotations
 
@@ -140,3 +140,77 @@ def _starts_new_segment(delta: timedelta, interval: timedelta) -> bool:
         message = "Candle timestamps must be strictly increasing on the interval grid"
         raise ValueError(message)
     return delta > interval
+
+
+class RsiStatus(StrEnum):
+    """Whether the segment has 14 consecutive close-to-close changes."""
+
+    WARMUP = "warmup"
+    READY = "ready"
+
+
+@dataclass(frozen=True, slots=True)
+class RsiPoint:
+    """Wilder RSI14 at the source candle timestamp, or no value during warm-up."""
+
+    opened_at: datetime
+    value: Decimal | None
+    status: RsiStatus
+
+
+def compute_rsi_series(
+    points: Sequence[ConfirmedClose], expected_interval: timedelta
+) -> tuple[RsiPoint, ...]:
+    """Compute Wilder RSI14 on already-confirmed closes, restarting at gaps."""
+    if expected_interval <= timedelta(0):
+        message = "The candle interval must be positive"
+        raise ValueError(message)
+
+    period = 14
+    context = Context(
+        prec=34,
+        rounding=ROUND_HALF_EVEN,
+        Emin=-999999,
+        Emax=999999,
+        capitals=1,
+        clamp=0,
+        flags=[],
+        traps=[InvalidOperation, DivisionByZero, Overflow],
+    )
+    result: list[RsiPoint] = []
+    previous: ConfirmedClose | None = None
+    count = 0
+    gain_average = loss_average = Decimal(0)
+    with localcontext(context):
+        for point in points:
+            if previous is None or _starts_new_segment(
+                point.opened_at - previous.opened_at, expected_interval
+            ):
+                count = 0
+                gain_average = loss_average = Decimal(0)
+            else:
+                change = point.close - previous.close
+                gain = max(change, Decimal(0))
+                loss = max(-change, Decimal(0))
+                if count < period:
+                    count += 1
+                    gain_average += gain
+                    loss_average += loss
+                    if count == period:
+                        gain_average /= period
+                        loss_average /= period
+                else:
+                    gain_average = ((period - 1) * gain_average + gain) / period
+                    loss_average = ((period - 1) * loss_average + loss) / period
+            previous = point
+            if count < period:
+                result.append(RsiPoint(point.opened_at, None, RsiStatus.WARMUP))
+            else:
+                if not loss_average:
+                    value = Decimal(100) if gain_average else Decimal(50)
+                elif not gain_average:
+                    value = Decimal(0)
+                else:
+                    value = (gain_average / (gain_average + loss_average)) * 100
+                result.append(RsiPoint(point.opened_at, value, RsiStatus.READY))
+    return tuple(result)
