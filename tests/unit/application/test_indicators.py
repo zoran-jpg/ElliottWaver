@@ -1,4 +1,4 @@
-"""Numerical, isolation and temporal regression cases for the EMA core."""
+"""Numerical, isolation and temporal regression cases for the indicator core."""
 
 from dataclasses import FrozenInstanceError
 from datetime import UTC, datetime, timedelta, timezone
@@ -11,7 +11,9 @@ from elliottwaver.application.indicators import (
     ConfirmedClose,
     EmaObservation,
     EmaStatus,
+    RsiStatus,
     compute_ema_series,
+    compute_rsi_series,
     confirmed_ema_prefix,
 )
 from elliottwaver.domain.market.candle_availability import CandleTemporalSemantics
@@ -187,3 +189,130 @@ def test_scaling_prices_scales_ema() -> None:
             assert after.value is None
         else:
             _assert_near(after.value, Fraction(before.value) * 7)
+
+
+@pytest.mark.parametrize(
+    ("values", "seed", "next_value"),
+    [
+        ((*range(1, 16), 15), 100, 100),
+        ((*range(15, 0, -1), 1), 0, 0),
+        ((100,) * 16, 50, 50),
+        ((100,) * 15 + (101,), 50, 100),
+        ((100,) * 15 + (99,), 50, 0),
+    ],
+)
+def test_rsi_seed_and_zero_average_boundaries(
+    values: tuple[int, ...], seed: int, next_value: int
+) -> None:
+    points = _closes(*values)
+    series = compute_rsi_series(points, INTERVAL)
+    assert compute_rsi_series((), INTERVAL) == ()
+    assert tuple(p.opened_at for p in series) == tuple(p.opened_at for p in points)
+    assert all(p.status is RsiStatus.WARMUP and p.value is None for p in series[:14])
+    assert all(p.status is RsiStatus.READY for p in series[14:])
+    assert series[14].value == seed
+    assert series[15].value == next_value
+    attr = "value"
+    with pytest.raises(FrozenInstanceError):
+        setattr(series[-1], attr, None)
+
+
+def test_rsi_wilder_reference_and_reseed_after_gap() -> None:
+    before = _closes(*range(1, 28), 26, 27)
+    after = _closes(*range(200, 215), 213, start=START + 31 * INTERVAL)
+    original = compute_rsi_series(before, INTERVAL)
+    joined = compute_rsi_series(before + after, INTERVAL)
+    assert joined[:29] == original
+    _assert_near(joined[27].value, Fraction(650, 7))
+    _assert_near(joined[28].value, Fraction(4575, 49))
+    assert all(p.status is RsiStatus.WARMUP and p.value is None for p in joined[29:43])
+    assert joined[43].value == 100
+    _assert_near(joined[44].value, Fraction(650, 7))
+
+
+def test_rsi_threshold_reference_mirror_and_positive_affine_invariance() -> None:
+    closes = (
+        100,
+        101,
+        102,
+        103,
+        104,
+        105,
+        106,
+        107,
+        106,
+        105,
+        104,
+        104,
+        104,
+        104,
+        104,
+        104,
+        105,
+        104,
+    )
+    series = compute_rsi_series(_closes(*closes), INTERVAL)
+    mirror = compute_rsi_series(_closes(*(300 - x for x in closes)), INTERVAL)
+    transformed = compute_rsi_series(_closes(*(7 * x + 31 for x in closes)), INTERVAL)
+    assert tuple(p.value for p in series[14:16]) == (Decimal(70), Decimal(70))
+    assert tuple(p.value for p in mirror[14:16]) == (Decimal(30), Decimal(30))
+    assert all(p.value is None for p in transformed[:14])
+    references = (Fraction(70), Fraction(70), Fraction(68950, 943), Fraction(896350, 13631))
+    for forward, inverse, scaled, expected in zip(
+        series[14:], mirror[14:], transformed[14:], references, strict=True
+    ):
+        _assert_near(forward.value, expected)
+        _assert_near(inverse.value, 100 - expected)
+        _assert_near(scaled.value, expected)
+        assert forward.value is not None
+        assert 0 <= forward.value <= 100
+
+
+def test_rsi_delayed_candle_uses_shared_confirmation_and_no_future_values() -> None:
+    common = tuple(_observation(i, 100 + i % 2) for i in range(15))
+    delay = timedelta(minutes=7)
+    a = (*common, _observation(15, 101, delay), _observation(16, 100))
+    b = (*common, _observation(15, 99, delay), _observation(16, 100))
+    cutoff = START + 16 * INTERVAL + delay
+    before = cutoff - timedelta(seconds=1)
+    prefix = compute_rsi_series(confirmed_ema_prefix(a, as_of=before), INTERVAL)
+    assert prefix == compute_rsi_series(confirmed_ema_prefix(b, as_of=before), INTERVAL)
+    assert len(prefix) == 15
+    assert prefix[-1].value == 50
+    at_a = compute_rsi_series(confirmed_ema_prefix(a, as_of=cutoff), INTERVAL)
+    at_b = compute_rsi_series(confirmed_ema_prefix(b, as_of=cutoff), INTERVAL)
+    assert len(at_a) == len(at_b) == 17
+    assert at_a[:15] == at_b[:15] == prefix
+    _assert_near(at_a[15].value, Fraction(375, 7))
+    _assert_near(at_b[15].value, Fraction(325, 7))
+    _assert_near(at_a[16].value, Fraction(4875, 98))
+    _assert_near(at_b[16].value, Fraction(4925, 98))
+
+
+@pytest.mark.parametrize("interval", [timedelta(0), -INTERVAL])
+def test_rsi_nonpositive_interval_rejected(interval: timedelta) -> None:
+    with pytest.raises(ValueError, match="interval"):
+        compute_rsi_series((), interval)
+
+
+@pytest.mark.parametrize("delta", [timedelta(0), -INTERVAL, timedelta(minutes=7)])
+def test_rsi_invalid_time_step_rejected(delta: timedelta) -> None:
+    data = _closes(1) + _closes(2, start=START + delta)
+    with pytest.raises(ValueError, match="strictly increasing"):
+        compute_rsi_series(data, INTERVAL)
+
+
+def test_rsi_decimal_context_does_not_change_results_or_leak_flags() -> None:
+    data = _closes(*range(1, 28), 26, 27)
+    baseline = compute_rsi_series(data, INTERVAL)
+    with localcontext() as outer:
+        outer.prec = 3
+        outer.rounding = ROUND_DOWN
+        outer.traps[Inexact] = True
+        outer.clear_flags()
+        before = outer.copy()
+        assert compute_rsi_series(data, INTERVAL) == baseline
+        assert outer.prec == before.prec
+        assert outer.rounding == before.rounding
+        assert outer.traps == before.traps
+        assert outer.flags == before.flags
