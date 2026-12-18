@@ -12,7 +12,15 @@ from tests.unit.application.forecast.test_forecast_engine import (
 from tests.unit.domain.context.helpers import make_selected_wave_candidate
 
 from elliottwaver.application import AnalysisApplicationResult
-from elliottwaver.application.analysis import AnalysisMetadata, AnalysisResponse, AnalysisStage
+from elliottwaver.application.analysis import (
+    AnalysisMetadata,
+    AnalysisResponse,
+    AnalysisStage,
+    IndicatorBar,
+    IndicatorReading,
+    IndicatorSeriesBundle,
+    IndicatorValueStatus,
+)
 from elliottwaver.application.chart_contract import build_chart_data_contract
 from elliottwaver.application.forecast import ForecastEngine
 from elliottwaver.application.temporal_market_data import TemporalCandleRecord
@@ -1092,3 +1100,36 @@ def test_build_chart_data_contract_uses_effective_as_of_instead_of_request_as_of
     assert pattern.pattern_type == "bullish_engulfing"
     assert pattern.confirmation_status == "pending"
     assert pattern.confirmed_at is None
+
+
+def test_chart_transports_immutable_engine_indicator_series_without_recalculation() -> None:
+    result = _build_chart_ready_result()
+    timeframe = result.analysis.timeframe_results[0]
+    opened_at = min(candle.opened_at for candle in timeframe.candles)
+    available_at = opened_at + timedelta(hours=1)
+    warmup = IndicatorReading(None, IndicatorValueStatus.WARMUP)
+    reading = IndicatorReading(
+        Decimal("102.1234567890123456789012345678901"), IndicatorValueStatus.READY
+    )
+    series = IndicatorSeriesBundle(
+        symbol=timeframe.request.symbol,
+        timeframe=timeframe.request.timeframe,
+        effective_as_of=available_at,
+        history_first_opened_at=opened_at - timedelta(hours=50),
+        history_last_opened_at=opened_at,
+        points=(IndicatorBar(opened_at, available_at, reading, reading, reading, warmup),),
+    )
+    output = replace(
+        result,
+        analysis=replace(
+            result.analysis,
+            timeframe_results=(replace(timeframe, indicator_series=series),),
+        ),
+    )
+    original = build_chart_data_contract(result)
+    assert original.timeframe_data[0].indicator_series is None
+    mapped = build_chart_data_contract(output)
+    assert mapped.timeframe_data[0].indicator_series is series
+    assert mapped == replace(
+        original, timeframe_data=(replace(original.timeframe_data[0], indicator_series=series),)
+    )

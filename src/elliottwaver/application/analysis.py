@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
@@ -29,9 +29,17 @@ from elliottwaver.domain.selection import SelectionResult, WaveSelector
 from elliottwaver.domain.trend_hierarchy import TrendHierarchy, TrendHierarchyBuilder
 
 if TYPE_CHECKING:
+    from decimal import Decimal
+
     from elliottwaver.core.shared.identifiers import EntityId
     from elliottwaver.domain.market import Candle, Swing
 
+from elliottwaver.application.indicators import (
+    ConfirmedClose,
+    compute_ema_series,
+    compute_raw_stoch_rsi,
+    compute_rsi_series,
+)
 from elliottwaver.application.temporal_market_data import (
     TemporalCandleRecord,
     TemporalMarketDataProvider,
@@ -50,6 +58,18 @@ _MARKET_TIMEFRAME_ORDER: tuple[MarketTimeframe, ...] = (
     MarketTimeframe.FIVE_MINUTES,
     MarketTimeframe.ONE_MINUTE,
 )
+
+_INDICATOR_INTERVALS: dict[MarketTimeframe, timedelta] = {
+    MarketTimeframe.ONE_MINUTE: timedelta(minutes=1),
+    MarketTimeframe.FIVE_MINUTES: timedelta(minutes=5),
+    MarketTimeframe.FIFTEEN_MINUTES: timedelta(minutes=15),
+    MarketTimeframe.THIRTY_MINUTES: timedelta(minutes=30),
+    MarketTimeframe.ONE_HOUR: timedelta(hours=1),
+    MarketTimeframe.FOUR_HOURS: timedelta(hours=4),
+    MarketTimeframe.ONE_DAY: timedelta(days=1),
+    MarketTimeframe.ONE_WEEK: timedelta(weeks=1),
+}
+
 
 _MARKET_TO_HIERARCHY_TIMEFRAME: dict[MarketTimeframe, HierarchyTimeframe] = {
     MarketTimeframe.ONE_WEEK: HierarchyTimeframe.parse("W1"),
@@ -296,6 +316,52 @@ class AnalysisMetadata:
         object.__setattr__(self, "processed_timeframes", normalized_processed_timeframes)
 
 
+class IndicatorValueStatus(StrEnum):
+    """Distinguish a numeric reading from warm-up and an undefined window."""
+
+    WARMUP = "warmup"
+    READY = "ready"
+    UNDEFINED_FLAT_WINDOW = "undefined_flat_window"
+
+
+@dataclass(frozen=True, slots=True)
+class IndicatorReading:
+    """One raw Decimal reading, or an explicitly non-numeric state."""
+
+    value: Decimal | None
+    status: IndicatorValueStatus
+
+
+@dataclass(frozen=True, slots=True)
+class IndicatorBar:
+    """Four aligned indicator readings with a shared causal time key."""
+
+    opened_at: datetime
+    available_at: datetime
+    ema_20: IndicatorReading
+    ema_50: IndicatorReading
+    rsi_14: IndicatorReading
+    stoch_rsi_14_raw: IndicatorReading
+
+
+@dataclass(frozen=True, slots=True)
+class IndicatorSeriesBundle:
+    """Renderer-neutral series; bounds describe all inputs, not just displayed points.
+
+    A nonempty invalid_reason explicitly marks unevaluable input and no points are
+    emitted. A missing bundle means the analysis has no confirmed history.
+    """
+
+    symbol: Symbol
+    timeframe: MarketTimeframe
+    effective_as_of: datetime
+    history_first_opened_at: datetime | None
+    history_last_opened_at: datetime | None
+    points: tuple[IndicatorBar, ...] = ()
+    invalid_reason: str | None = None
+    method_version: str = "v1:ema-sma-seed,wilder-rsi14,raw-stoch-rsi14"
+
+
 @dataclass(frozen=True, slots=True)
 class TimeframeAnalysisResult:
     """Per-timeframe pipeline result."""
@@ -313,6 +379,7 @@ class TimeframeAnalysisResult:
     causal_output_scope_note: str | None = None
     issues: tuple[AnalysisIssue, ...] = ()
     stage: AnalysisStage = AnalysisStage.MARKET_DATA
+    indicator_series: IndicatorSeriesBundle | None = None
 
     def __post_init__(self) -> None:
         if self.metadata.symbol != self.request.symbol:
@@ -548,6 +615,7 @@ class AnalyzeTimeframeService:
         tuple[TemporalCandleRecord, ...],
         CausalCandleToSwingPreparationPort | None,
         datetime | None,
+        IndicatorSeriesBundle | None,
     ]:
         maximum_candles = request.maximum_candles
         if request.as_of is None:
@@ -558,7 +626,7 @@ class AnalyzeTimeframeService:
                 request.end_time,
                 maximum_candles=maximum_candles,
             )
-            return candles, (), None, None
+            return candles, (), None, None, None
 
         if not isinstance(self.market_data_provider, TemporalMarketDataProvider):
             message = (
@@ -584,6 +652,7 @@ class AnalyzeTimeframeService:
             all_temporal_records,
             as_of=request.as_of,
         )
+        indicator_series = _build_indicator_series(temporal_records, request, request.as_of)
         prefix_available_at_lower_bound: datetime | None = None
         if maximum_candles is not None:
             prefix_available_at_lower_bound = _trimmed_prefix_available_at_lower_bound(
@@ -598,6 +667,7 @@ class AnalyzeTimeframeService:
             temporal_records,
             self.swing_preparation_port,
             prefix_available_at_lower_bound,
+            indicator_series,
         )
 
     def _prepare_swings(
@@ -635,6 +705,7 @@ class AnalyzeTimeframeService:
             temporal_records,
             causal_swing_preparation_port,
             prefix_available_at_lower_bound,
+            indicator_series,
         ) = self._load_market_inputs(request)
 
         issues: list[AnalysisIssue] = []
@@ -741,6 +812,7 @@ class AnalyzeTimeframeService:
             selection_result=selection_result,
             issues=tuple(issues),
             stage=stage,
+            indicator_series=indicator_series,
         )
 
 
@@ -858,6 +930,91 @@ def _causal_confirmed_prefix_records(
             break
         prefix.append(record)
     return tuple(prefix)
+
+
+def _indicator_input_times(
+    records: tuple[TemporalCandleRecord, ...],
+    request: TimeframeAnalysisRequest,
+    interval: timedelta,
+) -> tuple[tuple[datetime, ...], str | None]:
+    availability: list[datetime] = []
+    previous_open: datetime | None = None
+    segment_available_at: datetime | None = None
+    for record in records:
+        candle = record.candle
+        opened_at = candle.opened_at
+        if candle.symbol != request.symbol or candle.timeframe is not request.timeframe:
+            return (), "market_or_timeframe_mismatch"
+        if not request.start_time <= opened_at <= request.end_time:
+            return (), "outside_requested_history"
+        available_at = record.temporal_semantics.available_at
+        if available_at is None:
+            return (), "missing_confirmed_availability"
+        if previous_open is not None:
+            delta = opened_at - previous_open
+            if delta <= timedelta(0) or delta % interval != timedelta(0):
+                return (), "invalid_timestamp_spacing"
+            if delta > interval:
+                segment_available_at = None
+        segment_available_at = (
+            max(segment_available_at, available_at)
+            if segment_available_at is not None
+            else available_at
+        )
+        availability.append(segment_available_at)
+        previous_open = opened_at
+    return tuple(availability), None
+
+
+def _build_indicator_series(
+    records: tuple[TemporalCandleRecord, ...],
+    request: TimeframeAnalysisRequest,
+    effective_as_of: datetime,
+) -> IndicatorSeriesBundle | None:
+    if not records:
+        return None
+
+    interval = _INDICATOR_INTERVALS[request.timeframe]
+    availability, invalid_reason = _indicator_input_times(records, request, interval)
+    if invalid_reason is not None:
+        return IndicatorSeriesBundle(
+            request.symbol,
+            request.timeframe,
+            effective_as_of,
+            None,
+            None,
+            invalid_reason=invalid_reason,
+        )
+
+    closes = tuple(ConfirmedClose(r.candle.opened_at, r.candle.close.value) for r in records)
+    ema_20 = compute_ema_series(closes, 20, interval)
+    ema_50 = compute_ema_series(closes, 50, interval)
+    rsi_14 = compute_rsi_series(closes, interval)
+    stoch_rsi_14 = compute_raw_stoch_rsi(rsi_14, interval)
+    # All four kernels preserve the source order; slice only their computed outputs.
+    points = tuple(
+        IndicatorBar(
+            e20.opened_at,
+            available_at,
+            IndicatorReading(e20.value, IndicatorValueStatus(e20.status.value)),
+            IndicatorReading(e50.value, IndicatorValueStatus(e50.status.value)),
+            IndicatorReading(rsi.value, IndicatorValueStatus(rsi.status.value)),
+            IndicatorReading(stoch.value, IndicatorValueStatus(stoch.status.value)),
+        )
+        for available_at, e20, e50, rsi, stoch in zip(
+            availability, ema_20, ema_50, rsi_14, stoch_rsi_14, strict=True
+        )
+    )
+    if request.maximum_candles is not None:
+        points = points[-request.maximum_candles :]
+    return IndicatorSeriesBundle(
+        request.symbol,
+        request.timeframe,
+        effective_as_of,
+        closes[0].opened_at,
+        closes[-1].opened_at,
+        points,
+    )
 
 
 def _trimmed_prefix_available_at_lower_bound(
