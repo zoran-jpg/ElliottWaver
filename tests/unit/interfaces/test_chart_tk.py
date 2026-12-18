@@ -12,6 +12,12 @@ from unittest.mock import Mock
 
 import pytest
 
+from elliottwaver.application.analysis import (
+    IndicatorBar,
+    IndicatorReading,
+    IndicatorSeriesBundle,
+    IndicatorValueStatus,
+)
 from elliottwaver.application.chart_contract import (
     ChartCandle,
     ChartCandlestickPattern,
@@ -26,6 +32,7 @@ from elliottwaver.application.chart_contract import (
     ChartWaveAnchor,
     TimeframeChartData,
 )
+from elliottwaver.core.market import Symbol, Timeframe
 from elliottwaver.interfaces.chart_tk import (
     CandlestickChartView,
     ChartViewport,
@@ -2039,3 +2046,147 @@ def test_native_long_prices_recover_after_narrow_resize(native_root: tk.Tk) -> N
     _size_chart(root, view, 942, 320)
     assert _visible_text(view._canvas) == initial
     assert not errors
+
+
+def _ema_chart_data() -> tuple[tuple[ChartCandle, ...], IndicatorSeriesBundle]:
+    start = datetime(2026, 12, 1, tzinfo=UTC)
+    step = timedelta(hours=4)
+    opened = tuple(start + index * step for index in range(10))
+    candle = _candles()[0]
+    candles = tuple(replace(candle, opened_at=time) for time in opened)
+    warmup = IndicatorReading(None, IndicatorValueStatus.WARMUP)
+    ready = IndicatorReading(Decimal("115.123456789"), IndicatorValueStatus.READY)
+    fifty = IndicatorReading(Decimal("101.5"), IndicatorValueStatus.READY)
+    bars = tuple(
+        IndicatorBar(time, time + step, ready, fifty if i >= 5 else warmup, warmup, warmup)
+        for i, time in enumerate(opened)
+        if i != 3
+    )
+    return candles, IndicatorSeriesBundle(
+        symbol=Symbol("EURUSD"),
+        timeframe=Timeframe.FOUR_HOURS,
+        effective_as_of=opened[-1],
+        history_first_opened_at=start - 60 * step,
+        history_last_opened_at=opened[-2],
+        points=bars,
+    )
+
+
+def test_ema_render_uses_shared_price_axis_and_never_joins_missing_or_open_bars() -> None:
+    candles, series = _ema_chart_data()
+    viewport = ChartViewport(0, 10, 10)
+    model = build_chart_render_model(
+        candles=candles, width=900, height=420, viewport=viewport, indicator_series=series
+    )
+    assert model.max_price == Decimal("115.123456789")
+    ema20 = [line for line in model.ema_lines if line.period == 20]
+    ema50 = [line for line in model.ema_lines if line.period == 50]
+    x = [wick.x_center for wick in model.primitives]
+    assert [(line.start_x, line.end_x) for line in ema20] == [
+        (x[i], x[i + 1]) for i in (0, 1, 4, 5, 6, 7)
+    ]
+    assert [(line.start_x, line.end_x) for line in ema50] == [(x[i], x[i + 1]) for i in (5, 6, 7)]
+    assert all(line.start_y == model.plot.top for line in ema20)
+    expected_ema50_y = model.plot.bottom - (
+        float((Decimal("101.5") - model.min_price) / (model.max_price - model.min_price))
+        * (model.plot.bottom - model.plot.top)
+    )
+    assert all(line.start_y == pytest.approx(expected_ema50_y) for line in ema50)
+
+
+def test_ema_viewport_only_projects_selected_bars_and_preserves_no_data_layout() -> None:
+    candles, series = _ema_chart_data()
+    viewport = ChartViewport(5, 3, 10)
+    model = build_chart_render_model(
+        candles=candles, width=432, height=186, viewport=viewport, indicator_series=series
+    )
+    assert model.candles == candles[5:8]
+    x = [wick.x_center for wick in model.primitives]
+    assert [(line.start_x, line.end_x) for line in model.ema_lines] == [
+        (x[0], x[1]),
+        (x[0], x[1]),
+        (x[1], x[2]),
+        (x[1], x[2]),
+    ]
+    baseline = build_chart_render_model(candles=candles, width=432, height=186, viewport=viewport)
+    assert baseline.ema_lines == ()
+    assert baseline.max_price == max(candle.high_price for candle in candles[5:8])
+    invalid = replace(series, invalid_reason="unavailable")
+    assert (
+        build_chart_render_model(
+            candles=candles, width=432, height=186, viewport=viewport, indicator_series=invalid
+        )
+        == baseline
+    )
+
+
+def test_native_ema_repaints_on_navigation_and_does_not_leak_to_lower_slots(
+    native_root: tk.Tk,
+) -> None:
+    candles, series = _ema_chart_data()
+    base = _contract()
+    frame = replace(
+        base.timeframe_data[0], timeframe="4h", candles=candles, indicator_series=series
+    )
+    contract = replace(base, timeframe_data=(frame,))
+    native_root.geometry("1000x500")
+    upper = CandlestickChartView(native_root, timeframe="4h")
+    _size_chart(native_root, upper, 432, 186)
+    assert not upper._canvas.find_withtag("ema-legend")
+    upper.render_contract(contract)
+    for width, height in ((432, 186), (622, 226), (942, 406)):
+        _size_chart(native_root, upper, width, height)
+        assert len(upper._canvas.find_withtag("ema-20")) == 6
+        assert len(upper._canvas.find_withtag("ema-50")) == 3
+        assert upper._canvas.find_withtag("ema-legend")
+        assert len(upper._canvas.find_withtag("ema-legend")) == 2
+        _assert_time_marks(upper)
+    for width, height in ((60, 186), (432, 40), (92, 80)):
+        _size_chart(native_root, upper, width, height)
+        assert not upper._canvas.find_withtag("ema-overlay")
+        assert not upper._canvas.find_withtag("ema-legend")
+    _size_chart(native_root, upper, 432, 186)
+    assert len(upper._canvas.find_withtag("ema-legend")) == 2
+    assert len(upper._canvas.find_withtag("ema-50")) == 3
+
+    upper.zoom_in()
+    assert upper._canvas.find_withtag("ema-50")
+    upper.pan_left()
+    assert upper._canvas.find_withtag("ema-20")
+    upper.reset_view()
+    assert len(upper._canvas.find_withtag("ema-20")) == 6
+    no_ema50 = replace(
+        series,
+        points=tuple(
+            replace(bar, ema_50=IndicatorReading(None, IndicatorValueStatus.WARMUP))
+            for bar in series.points
+        ),
+    )
+    upper.render_contract(
+        replace(contract, timeframe_data=(replace(frame, indicator_series=no_ema50),))
+    )
+    native_root.update()
+    assert upper._canvas.find_withtag("ema-legend-20")
+    assert not upper._canvas.find_withtag("ema-legend-50")
+
+    upper.render_contract(
+        replace(contract, timeframe_data=(replace(frame, indicator_series=None),))
+    )
+    native_root.update()
+    assert not upper._canvas.find_withtag("ema-legend")
+    assert not upper._canvas.find_withtag("ema-overlay")
+
+    upper.render_contract(contract)
+    native_root.update()
+    assert upper._canvas.find_withtag("ema-legend")
+    upper.clear()
+    native_root.update()
+    assert not upper._canvas.find_withtag("ema-overlay")
+    assert not upper._canvas.find_withtag("ema-legend")
+
+    lower = CandlestickChartView(native_root, timeframe="5m")
+    # Even fallback contract routing must not display an EMA in a lower slot.
+    lower.render_contract(contract)
+    _size_chart(native_root, lower, 432, 186)
+    assert lower._canvas.find_withtag("candle-wick")
+    assert not lower._canvas.find_withtag("ema-overlay")
