@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'">
+<title>Слобода · A1 Offline-Referenz</title>
+<style>
+:root{color-scheme:dark;--bg:#0e141b;--panel:#151e28;--text:#eaf1f6;--muted:#a9bac8;--line:#354455;--amber:#fbbf24;--blue:#77d3ff}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px/1.45 system-ui,sans-serif}
+main{width:100%;padding:clamp(12px,1vw,24px)}header{display:flex;align-items:end;justify-content:space-between;gap:14px;flex-wrap:wrap}
+h1{font-size:clamp(26px,4vw,47px);margin:0}h2,h3,p{margin:0}h3{font-size:16px}
+.kicker{color:var(--amber);font-size:12px;letter-spacing:.13em;font-weight:700}
+.muted,figcaption,small{color:var(--muted)}small,span{overflow-wrap:anywhere}
+.toolbar,.nav{display:flex;flex-wrap:wrap;align-items:center;gap:7px 12px}.toolbar{margin:15px 0}
+button,select{font:inherit;color:inherit;background:#203044;border:1px solid #4a637c;border-radius:6px;padding:4px 8px;cursor:pointer}
+button:disabled{opacity:.55;cursor:default}button:focus-visible,select:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+label{display:inline-flex;align-items:center;gap:4px}input{accent-color:var(--blue)}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.grid.focus{grid-template-columns:minmax(0,1fr)}article,#forecast,details.contract{border:1px solid var(--line);border-radius:9px;background:var(--panel);padding:11px;min-width:0}
+article header{align-items:center}.plot{min-width:0;margin:7px 0 0}.plot svg{width:100%;height:235px;display:block}
+.focus .plot svg{height:clamp(270px,49vh,540px)}
+.osc svg{height:78px;border-top:1px solid var(--line)}.legend span{margin-right:12px}.amber{color:var(--amber)}.blue{color:var(--blue)}
+#forecast{margin:12px 0}.scenarios{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,245px),1fr));gap:9px;margin:9px 0}.scenario{border-left:2px solid var(--blue);padding-left:9px}
+details.contract{margin-top:12px}summary{cursor:pointer}pre{overflow:auto;max-height:48vh;font-size:12px}
+[hidden]{display:none!important}.warning{color:#ffcb7a}.unit{font-size:11px}.forecast-items{margin:5px 0;padding-left:22px}
+@media(max-width:720px){.grid{grid-template-columns:minmax(0,1fr)}.plot svg{height:205px}}
+</style>
+</head>
+<body><main>
+<header><div><p class="kicker">СЛОБОДА · A1 · OFFLINE-REFERENZ</p><h1 id="symbol">Chartvergleich</h1><p class="muted" id="provenance"></p></div><p class="warning" id="mode"></p></header>
+<div class="toolbar" aria-label="Ansicht">
+<label for="count">Sichtbare Kerzen <select id="count"><option>15</option><option selected>30</option><option>60</option><option>120</option></select></label>
+<label><input id="waves" type="checkbox" checked>Wellen</label><label><input id="zones" type="checkbox" checked>S/R</label>
+<label><input id="ema" type="checkbox" checked>EMA</label><label><input id="osc" type="checkbox">RSI / Stoch-RSI</label>
+<button id="all" type="button" hidden>Alle Charts</button>
+</div>
+<section id="charts" class="grid" aria-label="Charts"></section>
+<section id="forecast" aria-label="Engine-Forecast"></section>
+<details class="contract"><summary>Unveränderter Export: Zeitdaten, IDs und exakte Werte</summary><pre id="raw"></pre></details>
+<noscript>Für die lokale Darstellung muss JavaScript im Browser aktiv sein. Die Datei enthält keine externen Skripte.</noscript>
+</main>
+<script id="snapshot-data" type="application/octet-stream"><!-- A1_SNAPSHOT_BASE64 --></script>
+<script id="snapshot-view">
+"use strict";
+const FRAME_ORDER=["4h","1h","15m","5m"];
+const ns="http://www.w3.org/2000/svg";
+function freezeDeep(value){
+  if(value!==null && typeof value==="object"){
+    for(const child of Object.values(value)) freezeDeep(child);
+    Object.freeze(value);
+  } return value;
+}
+function decodeSnapshot(encoded){
+  const bytes=Uint8Array.from(atob(encoded.trim()), c=>c.charCodeAt(0));
+  const raw=new TextDecoder("utf-8",{fatal:true}).decode(bytes);
+  const model=JSON.parse(raw);
+  if(model.schema_version!==1 || model.reference!=="BROWSER-A1-REBASE-01" ||
+     !["CAUSAL","LEGACY"].includes(model.mode) ||
+     !(model.chart===null || Array.isArray(model.chart?.timeframe_data)))
+    throw Error("Unbekanntes A1-Format");
+  return {raw,model:freezeDeep(model)};
+}
+function framesFor(model){
+  const frames=model.chart?.timeframe_data??[];
+  if(model.mode==="LEGACY")return frames.map(frame=>({tf:frame.timeframe,frame}));
+  return FRAME_ORDER.map(tf=>({tf,frame:frames.find(frame=>frame.timeframe===tf)??null}));
+}
+function windowFor(candles,count,offset){
+  const n=Math.max(1,Math.min(candles.length,count));
+  const end=candles.length-Math.max(0,Math.min(offset,candles.length-n));
+  return candles.slice(Math.max(0,end-n),end);
+}
+// Compare UTC with equal fractional width; JS Date would round microseconds.
+function utcKey(value){
+  return value.replace(/(?:\.(\d{1,6}))?Z$/,(_,fraction="")=>"."+fraction.padEnd(6,"0")+"Z");
+}
+function visibleZones(frame,first,last,mode){
+  return frame.support_resistance_zones.filter(zone=>
+    utcKey(zone.first_timestamp)<=utcKey(last) && utcKey(zone.last_timestamp)>=utcKey(first) &&
+    (mode==="LEGACY" || (zone.available_at!==null && frame.effective_as_of!==null &&
+       utcKey(zone.available_at)<=utcKey(frame.effective_as_of))));
+}
+function visibleReadings(frame,candles,key){
+  const series=frame.indicator_series;
+  if(!series || series.invalid_reason!==null || !frame.effective_as_of)return [];
+  const map=new Map(series.points.filter(bar=>utcKey(bar.available_at)<=utcKey(frame.effective_as_of) &&
+    utcKey(bar.available_at)<=utcKey(series.effective_as_of)).map(bar=>[bar.opened_at,bar]));
+  return candles.map((candle,i)=>{
+    const reading=map.get(candle.opened_at)?.[key];
+    return reading?.status==="ready" && reading.value!==null?{i,value:reading.value}:null;
+  });
+}
+function readySegments(points){
+  const segments=[];
+  for(let i=1;i<points.length;i++) if(points[i-1]&&points[i])segments.push([points[i-1],points[i]]);
+  return segments;
+}
+function create(tag,txt){
+  const el=document.createElement(tag);if(txt!==undefined)el.textContent=txt;return el;
+}
+function button(label,aria,fn){
+  const el=create("button",label);el.type="button";el.setAttribute("aria-label",aria);el.onclick=fn;return el;
+}
+function svgEl(tag,attrs={},title){
+  const el=document.createElementNS(ns,tag);
+  for(const [k,v] of Object.entries(attrs))el.setAttribute(k,String(v));
+  if(title!==undefined){const t=document.createElementNS(ns,"title");t.textContent=title;el.append(t);}
+  return el;
+}
+function renderPlot(box,frame,candles,layers,mode){
+  if(!candles.length){box.append(create("p","Keine Kerzen für dieses Fenster."));return;}
+  const measured=box.clientWidth||box.parentElement.clientWidth;
+  const w=Math.max(260,measured),h=235,g={left:53,right:w-9,top:11,bottom:h-23};
+  const axes=svgEl("svg",{viewBox:"0 0 "+w+" "+h,role:"img","aria-label":frame.timeframe+" Engine-Kerzen"});
+  const ema=layers.ema?[["ema_20","#fbbf24"],["ema_50","#77d3ff"]].map(([key,color])=>
+    ({key,color,segments:readySegments(visibleReadings(frame,candles,key))})):[];
+  let low=Math.min(...candles.map(c=>Number(c.low_price)));
+  let high=Math.max(...candles.map(c=>Number(c.high_price)));
+  for(const {segments} of ema)for(const [a,b] of segments){
+    low=Math.min(low,Number(a.value),Number(b.value));high=Math.max(high,Number(a.value),Number(b.value));
+  }
+  if(!Number.isFinite(low)||!Number.isFinite(high)){
+    box.append(create("p","Preise außerhalb des darstellbaren Zahlenbereichs; Rohdaten sind unten sichtbar."));return;
+  }
+  if(low===high){const pad=Math.max(Math.abs(low)*0.0001,0.000001);low-=pad;high+=pad;}
+  const px=i=>g.left+(i+.5)*(g.right-g.left)/candles.length;
+  const py=v=>g.bottom-(Number(v)-low)/(high-low)*(g.bottom-g.top);
+  const boundedY=v=>Math.max(g.top,Math.min(g.bottom,py(v)));
+  const ix=new Map(candles.map((c,i)=>[c.opened_at,i]));
+  const add=(...args)=>{const item=svgEl(...args);axes.append(item);return item;};
+  for(let i=0;i<5;i++){
+    const v=low+(high-low)*i/4,y=py(v);
+    add("line",{x1:g.left,x2:g.right,y1:y,y2:y,stroke:"#354455"});
+    const t=add("text",{x:g.left-5,y:y+4,"text-anchor":"end",fill:"#a9bac8","font-size":10});
+    t.textContent=new Intl.NumberFormat("de-DE",{maximumSignificantDigits:6}).format(v);
+  }
+  if(layers.zones) for(const z of visibleZones(frame,candles[0].opened_at,candles.at(-1).opened_at,mode)){
+    if(Number(z.upper_price)<low||Number(z.lower_price)>high)continue;
+    const top=boundedY(z.upper_price), bottom=boundedY(z.lower_price);
+    add("rect",{x:g.left,y:top,width:g.right-g.left,height:Math.max(1,bottom-top),
+      fill:z.zone_type==="support"?"#4ad8aa":"#f5b784","fill-opacity":".15","data-engine-layer":"zone"},
+    z.zone_type+" "+z.lower_price+"–"+z.upper_price+" · "+z.touch_count+" · "+z.pivot_ids.join(", "));
+  }
+  const body=Math.max(1,Math.min(11,(g.right-g.left)/candles.length*.65));
+  candles.forEach((c,i)=>{
+    const x=px(i),color=Number(c.close_price)>=Number(c.open_price)?"#52dcb3":"#ff8994";
+    add("line",{x1:x,x2:x,y1:py(c.high_price),y2:py(c.low_price),stroke:color});
+    add("rect",{x:x-body/2,y:Math.min(py(c.open_price),py(c.close_price)),width:body,
+      height:Math.max(1,Math.abs(py(c.open_price)-py(c.close_price))),fill:color,"data-candle":c.opened_at},
+      c.opened_at+" · O "+c.open_price+" / H "+c.high_price+" / L "+c.low_price+" / C "+c.close_price);
+  });
+  for(const {key,color,segments} of ema)for(const [a,b] of segments)
+    add("line",{x1:px(a.i),x2:px(b.i),y1:py(a.value),y2:py(b.value),stroke:color,"stroke-width":1.8,"data-engine-layer":key},b.value);
+  if(layers.waves) for(const wave of frame.selected_waves){
+    for(let i=0;i<wave.anchors.length;i++){
+      const a=wave.anchors[i], x=ix.get(a.timestamp), prev=wave.anchors[i-1];
+      if(x===undefined)continue;
+      if(prev && ix.has(prev.timestamp))add("line",{x1:px(ix.get(prev.timestamp)),x2:px(x),
+        y1:boundedY(prev.price),y2:boundedY(a.price),stroke:"#99d9ff","stroke-dasharray":"4 2","data-engine-layer":"wave"},wave.wave_id);
+      if(a.label!==null){const t=add("text",{x:px(x),y:Math.max(g.top+8,boundedY(a.price)-5),
+        "text-anchor":"middle",fill:"#bce4ff","font-size":11},a.pivot_id+" · "+a.price);t.textContent=a.label;}
+    }
+  }
+  for(const i of new Set([0,Math.floor(candles.length/2),candles.length-1])){
+    const x=i===0?g.left:i===candles.length-1?g.right:px(i);
+    const t=add("text",{x,y:h-6,"text-anchor":i===0?"start":i===candles.length-1?"end":"middle",fill:"#a9bac8","font-size":10});
+    t.textContent=candles[i].opened_at.slice(5,16).replace("T"," ");
+  }
+  box.append(axes);
+  const legend=create("p");legend.className="legend unit";
+  for(const [key,label,colorClass] of [["ema_20","EMA 20","amber"],["ema_50","EMA 50","blue"]])
+    if(ema.some(e=>e.key===key&&e.segments.length)){
+      const s=create("span",label);s.className=colorClass;legend.append(s);
+    }
+  if(legend.childNodes.length)box.append(legend);
+  if(layers.osc)renderOsc(box,frame,candles,w,g);
+}
+function renderOsc(box,frame,candles,w,g){
+  const series=[["rsi_14","RSI 14","#77d3ff"],["stoch_rsi_14_raw","Stoch-RSI roh","#d2b4ff"]];
+  const wrap=create("div");wrap.className="osc";
+  const svg=svgEl("svg",{viewBox:"0 0 "+w+" 78",role:"img","aria-label":"Engine-Oszillatoren"});
+  const x=i=>g.left+(i+.5)*(g.right-g.left)/candles.length,y=v=>72-Number(v)*.52;
+  for(const [key,label,color] of series){
+    const t=svgEl("text",{x:key==="rsi_14"?g.left:g.left+58,y:12,fill:color,"font-size":10});
+    t.textContent=label;svg.append(t);
+    for(const [a,b] of readySegments(visibleReadings(frame,candles,key)))
+      svg.append(svgEl("line",{x1:x(a.i),x2:x(b.i),y1:y(a.value),y2:y(b.value),stroke:color,"data-engine-layer":key},b.value));
+  }
+  wrap.append(svg);box.append(wrap);
+}
+function renderForecast(host,model){
+  host.replaceChildren(create("h2","Forecast und Fibonacci-Projektionen"));
+  const scenarios=model.chart?.forecast_scenarios??[],projections=model.chart?.fibonacci_projections??[];
+  if(!scenarios.length&&!projections.length){host.append(create("p","Kein Forecast in diesem Engine-Export."));return;}
+  host.append(create("p","Engine-Ausgabe für die Analyse als Ganzes, ohne Zuordnung zu einer einzelnen Zeitebene."));
+  const group=create("div");group.className="scenarios";
+  for(const s of scenarios){
+    const item=create("section");item.className="scenario";
+    item.append(create("h3",s.scenario_type),create("p",s.expected_next_wave+" · Konfidenz "+s.confidence));
+    const list=create("ul");list.className="forecast-items";
+    for(const t of s.projection_targets)list.append(create("li","Ziel "+t.priority+": "+t.target_price+" · "+t.wave_degree+" · "+t.confidence));
+    item.append(list);group.append(item);
+  }
+  host.append(group);
+  const list=create("ul");list.className="forecast-items";
+  for(const p of projections)list.append(create("li",p.level_ratio+" → "+p.price+" · "+p.direction+" · Referenzspanne "+p.reference_range));
+  host.append(list);
+}
+function boot(doc){
+  const $=selector=>doc.querySelector(selector);
+  let snapshot;
+  try {snapshot=decodeSnapshot($("#snapshot-data").textContent);}
+  catch(e){$("#mode").textContent="Snapshot nicht lesbar: "+e.message;return;}
+  const model=snapshot.model,host=$("#charts"), count=$("#count"), all=$("#all");
+  $("#raw").textContent=snapshot.raw;
+  $("#symbol").textContent=model.chart?.symbol??"Kein Chartvertrag";
+  $("#mode").textContent=model.mode==="LEGACY"?"LEGACY · kein kausaler Nachweis":"Fixierter Offline-Stand · keine Live-Daten";
+  $("#provenance").textContent=(model.range_utc.as_of??"Ohne as_of")+" · Engine "+model.engine_sha.slice(0,12);
+  const offsets=new Map();
+  let focus=null;
+  function paint(){
+    const n=Number(count.value);
+    const layers={waves:$("#waves").checked,zones:$("#zones").checked,ema:$("#ema").checked,osc:$("#osc").checked};
+    all.hidden=focus===null;host.classList.toggle("focus",focus!==null);
+    host.replaceChildren();
+    for(const {tf,frame} of framesFor(model)){
+      if(focus!==null&&tf!==focus)continue;
+      const card=create("article"), head=create("header"),nav=create("div"),plot=create("div");
+      card.dataset.tf=tf;head.append(create("h2",tf));nav.className="nav";plot.className="plot";
+      const move=delta=>{offsets.set(tf,Math.max(0,Math.min(Math.max(0,(frame?.candles.length??0)-n),(offsets.get(tf)??0)+delta)));paint();};
+      const controls=[button("‹","Ältere Kerzen "+tf,()=>move(5)),button("›","Neuere Kerzen "+tf,()=>move(-5))];
+      for(const ctrl of controls)ctrl.disabled=(frame?.candles.length??0)<=n;
+      nav.append(...controls,button(focus===null?"Vergrößern":"Übersicht",focus===null?"Chart "+tf+" vergrößern":"Zur Übersicht",
+        ()=>{focus=focus===null?tf:null;paint();}));
+      head.append(nav); card.append(head,plot);host.append(card);
+      if(!frame){plot.append(create("p","Für diese Zeitebene enthält der Export keine Daten."));continue;}
+      const visible=windowFor(frame.candles,n,offsets.get(tf)??0);
+      renderPlot(plot,frame,visible,layers,model.mode);
+      card.append(create("small",visible.length+" sichtbare Kerzen · UTC · "+
+        (frame.effective_as_of??"LEGACY")+(frame.indicator_series?.invalid_reason?" · Indikatoren: "+frame.indicator_series.invalid_reason:"")));
+    }
+    if(!host.childElementCount)host.append(create("p","Kein Chartvertrag in diesem Export."));
+  }
+  for(const key of ["count","waves","zones","ema","osc"])$("#"+key).addEventListener("change",paint);
+  all.onclick=()=>{focus=null;paint();};
+  doc.addEventListener("keydown",event=>{if(event.key==="Escape"&&focus!==null){focus=null;paint();}});
+  window.addEventListener("resize",paint);
+  paint();renderForecast($("#forecast"),model);
+}
+if(typeof document!=="undefined")boot(document);
+</script>
+</body>
+</html>

@@ -2296,3 +2296,58 @@ prüfen Lücken, Grenzfälle, versetzte Öffnungen und unveränderte Anfragegren
 - R6 patch SHA-256 `034b7d23f5a594f51d7286f9bdb9f5a239936e0b8a0c6dc8290335ada0ece74f`. Exact new source SHA-256 `bc7ba1231ddd7442abefa81d9a6d3beb3a06b174f6268088f4f4bc065eee2e0f`; exact new test SHA-256 `9ae8d4071a954567aa0bc4523c597125cfe6ced9c6121036485b3dfb76639d6c`. Pure EMA kernel only; no analysis, UI, data, forecast, dependencies or CI changes.
 - DOT's Linux R6 pytest report: Python 3.12.16, 736 passed (25 new), 93.14% overall coverage, 100% indicator module. ATLAS reviewed patch, hashes and reported evidence; no independent full-suite rerun. R1 preflight reports Ruff Format (153 files), Ruff Check and MyPy (152 source files) PASS at identical candidate bytes. Candidate Windows/Ubuntu quality and wheel jobs remain acceptance gates; verify all four on the exact draft head, at least 736 tests and branch coverage >=90% per quality job.
 - R2 publishes the verified artifact through the existing GitHub app without transferring credentials to the Cloud checkout. Only these two new files and this documentation addition are allowed. No merge, local checkout changes, RSI implementation or browser integration.
+
+## BROWSER-A1-REBASE-01 — isolated offline browser reference (2026-12-18)
+
+- New reference only, approved separately. Base
+  `a29b848f040335e0050a6623dfd549b4b6a81b62`; tree
+  `120b542e148ac89e234988fa207139eebfb5fb30`. No historical A1 PASS is asserted.
+- The allowed code files are `src/elliottwaver/interfaces/browser_snapshot.py`,
+  `engineering/browser_preview/snapshot.html`,
+  `engineering/browser_preview/test_snapshot.mjs`, and
+  `tests/unit/interfaces/test_browser_snapshot.py` plus this note.
+  Engine, existing tests, protected Windows checkout, V6 and the separate wide HTML preview
+  are unchanged. No live feed, new analysis, browser production integration, PR or merge.
+- The existing CSV application produces its usual `AnalysisApplicationResult`;
+  `build_chart_data_contract` is the renderer boundary. Every contract field is exported
+  with Decimal values as strings, UTC timestamps, status/nulls and original IDs. Both
+  self-contained HTML files embed the exact companion JSON bytes. Base64 is transport only;
+  CSP disallows network. JS projects existing values to pixels, not to new indicators,
+  waves, zones or forecast. Global forecasts are not assigned to a chart timeframe.
+- A1_4TF: accepted original `SLOBODA_FT01_4CSV_Praxistest.zip` SHA-256
+  `84b5706541429df754d12f22a214fb64195bb05559d2893fd399d4976146f0ac`,
+  EUR/USD, 4 × 30 closed candles, from 2026-01-01 to the explicit
+  2026-01-06T00:00:00Z cutoff. Output has 21 S/R zones and two selected waves; no forecast.
+  This small fixture shows EMA20, not a fully warmed EMA50.
+- A1_FORECAST: existing eight-candle EUR/USD 1h case from
+  `test_desktop_controller_productive_csv_to_forecast_pipeline_remains_functional`;
+  open explicitly labelled LEGACY, no causal claim. Output: two forecast scenarios and two
+  Fibonacci projections. No grafting of this forecast onto the four-timeframe case.
+- A1-02/03: Python checks actual engine output, exact embedded bytes, positive and absent
+  forecast and partial/missing data. A1-04: four nonempty synthetic prefixes with distinct
+  future closes agree at cutoff and diverge visibly at the later cutoff. Timestamp
+  comparisons in the browser include microseconds. A1-05: `test_snapshot.mjs` confirms
+  byte identity, crop/pan/focus/layers/resize invariance and no browser network requests.
+- A1-06: Chromium 143 local-file render checked at 900x640, 1280x720 and 1920x1080;
+  screenshot evidence packaged privately. Both HTML files need only a browser.
+  Independent owner-side Firefox remains separate. A1-07 cross-platform CI awaits
+  separate Draft-PR approval; do not mark A1 PASS or start A2 on this evidence alone.
+
+Reproduction in the isolated checkout after checking the base SHA and original archive:
+
+```bash
+PYTHONPATH=src python -m elliottwaver.interfaces.browser_snapshot \
+  --engine-sha "$(git rev-parse HEAD)" --template engineering/browser_preview/snapshot.html \
+  --output /tmp/A1/four --start 2026-01-01T00:00:00Z \
+  --end 2026-01-06T00:00:00Z --as-of 2026-01-06T00:00:00Z <four-original-csv-paths>
+PYTHONPATH=src python -m elliottwaver.interfaces.browser_snapshot \
+  --engine-sha "$(git rev-parse HEAD)" --template engineering/browser_preview/snapshot.html \
+  --output /tmp/A1/legacy <legacy-reference.csv>
+node engineering/browser_preview/test_snapshot.mjs /tmp/A1
+```
+
+For actual browser checks, set `A1_CHROMIUM` to an available Chromium executable and
+`A1_PLAYWRIGHT` to an existing Playwright module's absolute `index.mjs` path. Those
+are verification tools, not dependencies of the offline HTML. The export's
+`generated_at` is actual run provenance, not a comparable market value. Preserve
+each generated JSON/HTML pair byte-for-byte; fresh runs can have new metadata.
