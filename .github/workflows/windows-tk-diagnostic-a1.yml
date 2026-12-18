@@ -1,0 +1,159 @@
+name: Windows Tk Diagnostic A1-01
+
+on:
+  push:
+    branches:
+      - diagnostics/windows-tk-a1-01
+    paths:
+      - .github/workflows/windows-tk-diagnostic-a1.yml
+
+permissions:
+  contents: read
+
+jobs:
+  diagnose:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Add one-off Windows Tk diagnostic for A1'
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 12
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+      PYTHONUNBUFFERED: "1"
+      BASE_SHA: 6774a4afb66ac0b03eb5ae8252c47789b1baa9e8
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 6774a4afb66ac0b03eb5ae8252c47789b1baa9e8
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12.10"
+
+      - name: Verify baseline and install existing dependencies
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD) -ne $env:BASE_SHA) {
+            throw "Unexpected checkout SHA"
+          }
+          python -c "import sys; print(sys.version); assert sys.version_info[:3] == (3,12,10)"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m pip install --upgrade pip
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m pip install -c constraints/dev.txt -e ".[dev]"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: D1 D2 D3 isolated Tk diagnostics
+        shell: pwsh
+        run: |
+          $script = Join-Path $env:RUNNER_TEMP "tk_diag_a1.py"
+          @'
+          import hashlib
+          import os
+          import subprocess
+          import sys
+          import traceback
+          from pathlib import Path
+
+          sys.path.insert(0, os.getcwd())
+          PY = sys.executable
+          TCL = Path(sys.base_prefix) / "tcl"
+          FILES = (TCL / "tcl8.6/init.tcl", TCL / "tk8.6/tk.tcl")
+          CHART = "tests/unit/interfaces/test_chart_tk.py::"
+          DESKTOP = "tests/unit/interfaces/test_desktop_tk.py::"
+          EMA = CHART + "test_native_ema_repaints_on_navigation_and_does_not_leak_to_lower_slots"
+          FOLDER = DESKTOP + "test_native_folder_preview_and_explicit_start"
+          ORDER = [
+              CHART + "test_native_labels_remain_disjoint_after_resize_navigation_and_toggle",
+              CHART + "test_native_long_prices_recover_after_narrow_resize",
+              EMA,
+              DESKTOP + "test_analysis_desktop_tk_app_methods_and_dialog_flow",
+              DESKTOP + "test_four_csv_cockpit_preserves_cutoff_and_clears_absent_frames",
+              FOLDER,
+          ]
+          OPTS = [
+              "-o", "addopts=--strict-config --strict-markers",
+              "-p", "no:cacheprovider", "-vv", "--tb=short",
+          ]
+          TK = """
+          import tkinter as tk
+          root = tk.Tk()
+          try:
+              root.withdraw()
+              root.update_idletasks()
+          finally:
+              root.destroy()
+          """
+
+          def files(label):
+              errors = 0
+              for path in FILES:
+                  try:
+                      data = path.read_bytes()
+                      print(label, path, len(data), hashlib.sha256(data).hexdigest())
+                  except OSError as exc:
+                      errors += 1
+                      print(label, "READ_ERROR", path, repr(exc))
+              print(label, "read_failures", errors, "/", len(FILES))
+              return errors
+
+          def child(args, timeout=60):
+              try:
+                  return subprocess.run([PY, *args], timeout=timeout).returncode
+              except (OSError, subprocess.TimeoutExpired) as exc:
+                  print("CHILD_ERROR", repr(exc))
+                  return 124
+
+          class Probe:
+              failures = 0
+              passed = 0
+
+              def pytest_runtest_logreport(self, report):
+                  if report.when == "call" and report.passed:
+                      self.passed += 1
+                  if report.failed:
+                      self.failures += 1
+                      print("D3_FAILURE", report.nodeid, report.when, os.getpid())
+                      files("D3_IMMEDIATE")
+                      rc = child(["-I", "-B", "-c", TK], timeout=15)
+                      print("D3_FRESH_TK_EXIT", rc)
+
+          if __name__ == "__main__":
+              print("BASE", os.environ["BASE_SHA"], "PYTHON", PY)
+              print("IMAGE", os.getenv("ImageOS"), os.getenv("ImageVersion"))
+              for name in ("TCL_LIBRARY", "TK_LIBRARY"):
+                  print(name, os.getenv(name))
+
+              read_errors = files("D1")
+              tk_errors = 0
+              for i in range(1, 51):
+                  rc = child(["-I", "-B", "-c", TK], timeout=10)
+                  if rc:
+                      tk_errors += 1
+                      print("D1_TK_FAILURE", i, rc)
+              print("D1_TK", 50 - tk_errors, "passed", tk_errors, "failed")
+
+              d2_errors = 0
+              for node in (EMA, FOLDER):
+                  rc = child(["-m", "pytest", *OPTS, node], timeout=90)
+                  print("D2", node, "exit", rc)
+                  d2_errors += int(rc != 0)
+              print("D2_PROCESS_FAILURES", d2_errors, "/ 2")
+
+              import pytest
+              probe = Probe()
+              print("D3_SHARED_PROCESS", os.getpid())
+              rc = int(pytest.main([*OPTS, *ORDER], plugins=[probe]))
+              print("D3_EXIT", rc, "passed", probe.passed,
+                    "failed_reports", probe.failures)
+              post_errors = files("FINAL")
+              failed = (
+                  read_errors or tk_errors or d2_errors or rc
+                  or probe.failures or probe.passed != len(ORDER)
+                  or post_errors
+              )
+              print("DIAGNOSTIC_ONLY", "FAIL" if failed else "PASS")
+              sys.exit(1 if failed else 0)
+          '@ | Set-Content -LiteralPath $script -Encoding utf8
+          python -B $script
+          exit $LASTEXITCODE
