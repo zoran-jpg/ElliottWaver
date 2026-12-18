@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import FrozenInstanceError, replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any, cast
 
@@ -31,6 +31,7 @@ from elliottwaver.application import (
     TimeframeAnalysisRequest,
     TimeframeAnalysisResult,
 )
+from elliottwaver.application.analysis import IndicatorSeriesBundle, IndicatorValueStatus
 from elliottwaver.application.temporal_market_data import TemporalCandleRecord
 from elliottwaver.core.market import Symbol
 from elliottwaver.core.market import Timeframe as MarketTimeframe
@@ -1354,3 +1355,218 @@ def test_analyze_multi_timeframe_service_propagates_global_as_of_to_all_timefram
 
     assert len(use_case.calls) == 2
     assert all(call.as_of == as_of for call in use_case.calls)
+
+
+def _indicator_record(
+    index: int,
+    close: int,
+    *,
+    step: timedelta = timedelta(minutes=5),
+    timeframe: MarketTimeframe = MarketTimeframe.FIVE_MINUTES,
+    symbol: Symbol = SYMBOL,
+    availability_index: int | None = None,
+) -> TemporalCandleRecord:
+    opened = REQUEST_START + index * step
+    available = REQUEST_START + (max(index, availability_index or index) + 1) * step
+    price = Price.parse(close)
+    return TemporalCandleRecord(
+        Candle(symbol, timeframe, opened, price, price, price, price, Decimal(1)),
+        CandleTemporalSemantics(opened, opened + step, available, True),
+    )
+
+
+def _analyze_indicator_history(
+    records: tuple[TemporalCandleRecord, ...],
+    *,
+    maximum_candles: int | None = None,
+    as_of: datetime | None = None,
+    timeframe: MarketTimeframe = MarketTimeframe.FIVE_MINUTES,
+    symbol: Symbol = SYMBOL,
+) -> TimeframeAnalysisResult:
+    provider = RecordingTemporalMarketDataProvider(records)
+    swing_port = RecordingCausalSwingPreparationPort(())
+    service = AnalyzeTimeframeService(
+        provider, swing_port, StaticClock(REQUESTED_AT), StaticIdProvider(ANALYSIS_ID)
+    )
+    result = service.analyze(
+        TimeframeAnalysisRequest(
+            symbol,
+            timeframe,
+            REQUEST_START,
+            REQUEST_START + timedelta(weeks=120),
+            maximum_candles=maximum_candles,
+            as_of=as_of,
+        )
+    )
+    if as_of is not None:
+        assert len(provider.record_calls) == 1
+        assert provider.record_calls[0][2] == REQUEST_START
+        assert provider.record_calls[0][-1] is None
+        assert not provider.calls
+    else:
+        assert len(provider.calls) == 1
+        assert not provider.record_calls
+    return result
+
+
+def _indicator_bundle(result: TimeframeAnalysisResult) -> IndicatorSeriesBundle:
+    bundle = result.indicator_series
+    assert bundle is not None
+    assert bundle.invalid_reason is None
+    return bundle
+
+
+def test_indicator_seed_precedes_display_crop_on_all_four_series() -> None:
+    records = tuple(_indicator_record(i, 100 if i < 60 else 120) for i in range(90))
+    cutoff = records[-1].temporal_semantics.available_at
+    wide = _analyze_indicator_history(records, maximum_candles=60, as_of=cutoff)
+    narrow = _analyze_indicator_history(records, maximum_candles=30, as_of=cutoff)
+    w, n = _indicator_bundle(wide), _indicator_bundle(narrow)
+    assert w.points[-30:] == n.points
+    assert (w.history_first_opened_at, n.history_first_opened_at) == (REQUEST_START,) * 2
+    assert w.history_last_opened_at == n.history_last_opened_at == records[-1].candle.opened_at
+    assert [point.opened_at for point in n.points] == [
+        candle.opened_at for candle in narrow.candles
+    ]
+    assert all(point.ema_50.status is IndicatorValueStatus.READY for point in n.points)
+    for index, expected in ((0, "100.7843137255"), (19, "111.0143794651"), (29, "113.9770797375")):
+        value = n.points[index].ema_50.value
+        assert value is not None
+        assert abs(value - Decimal(expected)) < Decimal("0.00000000005")
+    assert n.points[0].ema_20.value == pytest.approx(Decimal("101.9047619047619047619047619047619"))
+    assert n.points[0].rsi_14.value == Decimal(100)
+    assert n.points[0].stoch_rsi_14_raw.value == Decimal(100)
+    assert n.points[-1].stoch_rsi_14_raw.status is IndicatorValueStatus.UNDEFINED_FLAT_WINDOW
+    assert n.points[-1].stoch_rsi_14_raw.value is None
+
+
+def test_indicator_prefix_waits_for_delayed_candle_and_preserves_cumulative_availability() -> None:
+    records = tuple(
+        _indicator_record(i, 100 + (i % 7), availability_index=58 if i == 42 else None)
+        for i in range(59)
+    )
+    boundary = records[42].temporal_semantics.available_at
+    assert boundary is not None
+    cutoff = boundary - timedelta(seconds=1)
+    ahead = (*records[:42], _indicator_record(42, 999, availability_index=58), *records[43:])
+    before = _indicator_bundle(_analyze_indicator_history(records, as_of=cutoff))
+    twin_before = _indicator_bundle(_analyze_indicator_history(ahead, as_of=cutoff))
+    assert before == twin_before
+    assert len(before.points) == 42
+    assert before.points[-1].rsi_14.status is IndicatorValueStatus.READY
+    assert before.points[-1].stoch_rsi_14_raw.status is IndicatorValueStatus.READY
+    after = _indicator_bundle(_analyze_indicator_history(records, as_of=boundary))
+    twin_after = _indicator_bundle(_analyze_indicator_history(ahead, as_of=boundary))
+    assert len(after.points) == 59
+    assert after.points[:42] == before.points
+    assert twin_after.points[42].ema_20 != after.points[42].ema_20
+    assert all(point.available_at == boundary for point in after.points[42:])
+    cropped = _indicator_bundle(
+        _analyze_indicator_history(records, as_of=boundary, maximum_candles=5)
+    )
+    assert cropped.points == after.points[-5:]
+
+
+def test_indicator_gap_resets_seed_availability_and_all_four_warmups() -> None:
+    records = tuple(
+        _indicator_record(i, 100 + (i % 7), availability_index=80 if i == 25 else None)
+        for i in (*range(55), *range(56, 106))
+    )
+    bundle = _indicator_bundle(
+        _analyze_indicator_history(records, as_of=records[-1].temporal_semantics.available_at)
+    )
+    before, after = bundle.points[:55], bundle.points[55:]
+    assert before[-1].ema_50.status is IndicatorValueStatus.READY
+    assert before[-1].available_at == records[25].temporal_semantics.available_at
+    assert after[0].available_at == records[55].temporal_semantics.available_at
+    assert after[0].available_at < before[-1].available_at
+    for series, first_ready in (
+        ("ema_20", 20),
+        ("ema_50", 50),
+        ("rsi_14", 15),
+        ("stoch_rsi_14_raw", 28),
+    ):
+        warmup = [getattr(point, series) for point in after[: first_ready - 1]]
+        assert all(
+            item.status is IndicatorValueStatus.WARMUP and item.value is None for item in warmup
+        )
+        assert getattr(after[first_ready - 1], series).status is IndicatorValueStatus.READY
+
+
+@pytest.mark.parametrize(
+    ("timeframe", "step"),
+    [
+        (MarketTimeframe.ONE_MINUTE, timedelta(minutes=1)),
+        (MarketTimeframe.FIVE_MINUTES, timedelta(minutes=5)),
+        (MarketTimeframe.FIFTEEN_MINUTES, timedelta(minutes=15)),
+        (MarketTimeframe.THIRTY_MINUTES, timedelta(minutes=30)),
+        (MarketTimeframe.ONE_HOUR, timedelta(hours=1)),
+        (MarketTimeframe.FOUR_HOURS, timedelta(hours=4)),
+        (MarketTimeframe.ONE_DAY, timedelta(days=1)),
+        (MarketTimeframe.ONE_WEEK, timedelta(weeks=1)),
+    ],
+)
+def test_indicator_timeframe_and_symbol_are_isolated(
+    timeframe: MarketTimeframe, step: timedelta
+) -> None:
+    symbol = Symbol("BTCUSDT")
+    records = tuple(
+        _indicator_record(i, 200, symbol=symbol, timeframe=timeframe, step=step) for i in range(50)
+    )
+    bundle = _indicator_bundle(
+        _analyze_indicator_history(
+            records,
+            as_of=records[-1].temporal_semantics.available_at,
+            timeframe=timeframe,
+            symbol=symbol,
+        )
+    )
+    assert bundle.symbol == symbol
+    assert bundle.timeframe == timeframe
+    assert bundle.points[-1].ema_50.value == Decimal(200)
+    assert bundle.points[-1].rsi_14.value == Decimal(50)
+    assert bundle.points[-1].stoch_rsi_14_raw.value is None
+    assert bundle.points[-1].stoch_rsi_14_raw.status is IndicatorValueStatus.UNDEFINED_FLAT_WINDOW
+
+
+def test_indicator_legacy_or_empty_confirmed_history_has_no_bundle() -> None:
+    first = _indicator_record(0, 100)
+    unknown = TemporalCandleRecord.from_legacy_candle(first.candle)
+    second = _indicator_record(1, 150)
+    assert _analyze_indicator_history((first,)).indicator_series is None
+    result = _analyze_indicator_history((unknown, second), as_of=REQUEST_END)
+    assert not result.candles
+    assert result.indicator_series is None
+
+
+def test_indicator_open_bar_is_not_used_even_when_timestamp_is_old() -> None:
+    first, second = (_indicator_record(i, 100 + i) for i in range(2))
+    open_record = TemporalCandleRecord(
+        second.candle, CandleTemporalSemantics(second.candle.opened_at, is_closed=False)
+    )
+    result = _analyze_indicator_history((first, open_record), as_of=REQUEST_END)
+    bundle = _indicator_bundle(result)
+    assert [item.opened_at for item in bundle.points] == [first.candle.opened_at]
+
+
+@pytest.mark.parametrize(
+    ("records", "reason"),
+    [
+        ((_indicator_record(0, 100, symbol=Symbol("BTCUSDT")),), "market_or_timeframe_mismatch"),
+        ((_indicator_record(-1, 100),), "outside_requested_history"),
+        (
+            (_indicator_record(0, 100), _indicator_record(1, 100, step=timedelta(minutes=6))),
+            "invalid_timestamp_spacing",
+        ),
+        ((_indicator_record(0, 100), _indicator_record(0, 101)), "invalid_timestamp_spacing"),
+    ],
+)
+def test_invalid_indicator_inputs_are_not_reseeded_or_silently_removed(
+    records: tuple[TemporalCandleRecord, ...], reason: str
+) -> None:
+    result = _analyze_indicator_history(records, as_of=REQUEST_END)
+    assert result.candles == tuple(record.candle for record in records)
+    bundle = result.indicator_series
+    assert bundle is not None
+    assert bundle.invalid_reason == reason
+    assert not bundle.points

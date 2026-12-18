@@ -14,7 +14,7 @@ if TYPE_CHECKING:
     from datetime import datetime
     from decimal import Decimal
 
-    from elliottwaver.application.analysis import TimeframeAnalysisResult
+    from elliottwaver.application.analysis import IndicatorSeriesBundle, TimeframeAnalysisResult
     from elliottwaver.application.analysis_application import AnalysisApplicationResult
     from elliottwaver.domain.market import Swing
     from elliottwaver.domain.market.wave import Wave
@@ -158,6 +158,7 @@ class TimeframeChartData:
     candlestick_patterns: tuple[ChartCandlestickPattern, ...] = ()
     selected_waves: tuple[ChartWave, ...] = ()
     effective_as_of: datetime | None = None
+    indicator_series: IndicatorSeriesBundle | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -254,6 +255,7 @@ def _map_timeframe_result(timeframe_result: TimeframeAnalysisResult) -> Timefram
         candlestick_patterns=candlestick_patterns,
         selected_waves=selected_waves,
         effective_as_of=timeframe_result.effective_as_of,
+        indicator_series=timeframe_result.indicator_series,
     )
 
 
