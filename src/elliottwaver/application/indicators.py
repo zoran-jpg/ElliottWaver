@@ -1,4 +1,4 @@
-"""Pure EMA20/50 and RSI14 calculations on contiguous segments of confirmed closes."""
+"""Pure EMA20/50, RSI14 and raw Stoch-RSI14 on confirmed closes and RSI points."""
 
 from __future__ import annotations
 
@@ -213,4 +213,82 @@ def compute_rsi_series(
                 else:
                     value = (gain_average / (gain_average + loss_average)) * 100
                 result.append(RsiPoint(point.opened_at, value, RsiStatus.READY))
+    return tuple(result)
+
+
+class StochRsiStatus(StrEnum):
+    """Availability of raw Stoch-RSI14 over confirmed RSI points."""
+
+    WARMUP = "warmup"
+    READY = "ready"
+    UNDEFINED_FLAT_WINDOW = "undefined_flat_window"
+
+
+@dataclass(frozen=True, slots=True)
+class StochRsiPoint:
+    """Raw Stoch-RSI14 on a 0-100 scale at the original candle timestamp."""
+
+    opened_at: datetime
+    value: Decimal | None
+    status: StochRsiStatus
+
+
+def compute_raw_stoch_rsi(
+    points: Sequence[RsiPoint], expected_interval: timedelta
+) -> tuple[StochRsiPoint, ...]:
+    """Normalize confirmed Wilder RSI14 over its last 14 contiguous ready points."""
+    if expected_interval <= timedelta(0):
+        message = "The candle interval must be positive"
+        raise ValueError(message)
+
+    period = 14
+    context = Context(
+        prec=34,
+        rounding=ROUND_HALF_EVEN,
+        Emin=-999999,
+        Emax=999999,
+        capitals=1,
+        clamp=0,
+        flags=[],
+        traps=[InvalidOperation, DivisionByZero, Overflow],
+    )
+    scale = Decimal(100)
+    result: list[StochRsiPoint] = []
+    previous_time: datetime | None = None
+    window: list[Decimal] = []
+    with localcontext(context):
+        for point in points:
+            timestamp = point.opened_at
+            _require_utc(timestamp)
+            if previous_time is not None and _starts_new_segment(
+                timestamp - previous_time, expected_interval
+            ):
+                window.clear()
+            previous_time = timestamp
+            if point.status is RsiStatus.WARMUP and point.value is None:
+                window.clear()
+            else:
+                value = point.value
+                if (
+                    point.status is not RsiStatus.READY
+                    or not isinstance(value, Decimal)
+                    or not value.is_finite()
+                    or not 0 <= value <= scale
+                ):
+                    message = "Expected an empty warm-up or a finite Decimal RSI from 0 to 100"
+                    raise ValueError(message)
+                window.append(value)
+                if len(window) > period:
+                    del window[0]
+
+            if len(window) < period:
+                result.append(StochRsiPoint(timestamp, None, StochRsiStatus.WARMUP))
+                continue
+
+            minimum, maximum = min(window), max(window)
+            if minimum == maximum:
+                result.append(StochRsiPoint(timestamp, None, StochRsiStatus.UNDEFINED_FLAT_WINDOW))
+            else:
+                raw = (window[-1] - minimum) / (maximum - minimum) * scale
+                result.append(StochRsiPoint(timestamp, raw, StochRsiStatus.READY))
     return tuple(result)

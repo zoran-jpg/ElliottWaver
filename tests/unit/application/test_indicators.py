@@ -11,8 +11,11 @@ from elliottwaver.application.indicators import (
     ConfirmedClose,
     EmaObservation,
     EmaStatus,
+    RsiPoint,
     RsiStatus,
+    StochRsiStatus,
     compute_ema_series,
+    compute_raw_stoch_rsi,
     compute_rsi_series,
     confirmed_ema_prefix,
 )
@@ -312,6 +315,136 @@ def test_rsi_decimal_context_does_not_change_results_or_leak_flags() -> None:
         outer.clear_flags()
         before = outer.copy()
         assert compute_rsi_series(data, INTERVAL) == baseline
+        assert outer.prec == before.prec
+        assert outer.rounding == before.rounding
+        assert outer.traps == before.traps
+        assert outer.flags == before.flags
+
+
+def _ready_rsi(*values: int, start: datetime = START) -> tuple[RsiPoint, ...]:
+    return tuple(
+        RsiPoint(start + i * INTERVAL, Decimal(value), RsiStatus.READY)
+        for i, value in enumerate(values)
+    )
+
+
+def test_stoch_rsi_rolling_extrema_and_immutable_timestamps() -> None:
+    points = _ready_rsi(20, 80, *((40,) * 11), 50, 50, 50)
+    series = compute_raw_stoch_rsi(points, INTERVAL)
+    assert compute_raw_stoch_rsi((), INTERVAL) == ()
+    assert tuple(p.opened_at for p in series) == tuple(p.opened_at for p in points)
+    assert all(p.status is StochRsiStatus.WARMUP and p.value is None for p in series[:13])
+    assert tuple(p.value for p in series[13:]) == (Decimal(50), Decimal(25), Decimal(100))
+    assert all(p.status is StochRsiStatus.READY for p in series[13:])
+    assert compute_raw_stoch_rsi(points[:14], INTERVAL) == series[:14]
+    attr = "value"
+    with pytest.raises(FrozenInstanceError):
+        setattr(series[-1], attr, None)
+
+
+def test_stoch_rsi_flat_window_is_not_a_gap() -> None:
+    points = _ready_rsi(*((50,) * 14), 60, 40)
+    series = compute_raw_stoch_rsi(points, INTERVAL)
+    assert series[13].status is StochRsiStatus.UNDEFINED_FLAT_WINDOW
+    assert series[13].value is None
+    assert tuple(p.status for p in series[14:]) == (StochRsiStatus.READY,) * 2
+    assert tuple(p.value for p in series[14:]) == (Decimal(100), Decimal(0))
+
+
+@pytest.mark.parametrize("with_warmup", [False, True])
+def test_stoch_rsi_gap_or_warmup_resets_window(with_warmup: bool) -> None:
+    first = _ready_rsi(*range(14))
+    boundary = (RsiPoint(START + 14 * INTERVAL, None, RsiStatus.WARMUP),) if with_warmup else ()
+    second = _ready_rsi(*range(25, 11, -1), start=START + 15 * INTERVAL)
+    combined = compute_raw_stoch_rsi(first + boundary + second, INTERVAL)
+    assert combined[:14] == compute_raw_stoch_rsi(first, INTERVAL)
+    assert combined[13].value == 100
+    assert all(p.status is StochRsiStatus.WARMUP and p.value is None for p in combined[14:-1])
+    assert combined[-1].status is StochRsiStatus.READY
+    assert combined[-1].value == 0
+
+
+def test_stoch_rsi_from_first_confirmed_output_and_mirror() -> None:
+    closes = (*range(1, 28), 26, 27)
+    for values, expected in (
+        (closes, (Fraction(0), Fraction(50, 7))),
+        (tuple(100 - x for x in closes), (Fraction(100), Fraction(650, 7))),
+    ):
+        result = compute_raw_stoch_rsi(compute_rsi_series(_closes(*values), INTERVAL), INTERVAL)
+        assert all(p.status is StochRsiStatus.WARMUP and p.value is None for p in result[:27])
+        assert all(p.status is StochRsiStatus.READY for p in result[27:])
+        for actual, reference in zip(result[27:], expected, strict=True):
+            _assert_near(actual.value, reference)
+
+
+def test_stoch_rsi_confirmed_prefix_causality_with_ready_positive_control() -> None:
+    common = tuple(_observation(i, value) for i, value in enumerate((*range(1, 28), 26)))
+    delay = timedelta(minutes=7)
+    a = (*common, _observation(28, 27, delay), _observation(29, 26))
+    b = (*common, _observation(28, 25, delay), _observation(29, 26))
+    release = START + 29 * INTERVAL + delay
+    before = release - timedelta(seconds=1)
+
+    def evaluate(data: tuple[EmaObservation, ...], cutoff: datetime) -> tuple[Decimal | None, ...]:
+        rsi = compute_rsi_series(confirmed_ema_prefix(data, as_of=cutoff), INTERVAL)
+        return tuple(p.value for p in compute_raw_stoch_rsi(rsi, INTERVAL))
+
+    prefix = evaluate(a, before)
+    assert prefix == evaluate(b, before)
+    assert len(prefix) == 28
+    assert prefix[-1] == 0
+    at_a, at_b = evaluate(a, release), evaluate(b, release)
+    assert len(at_a) == len(at_b) == 30
+    assert at_a[:28] == at_b[:28] == prefix
+    _assert_near(at_a[28], Fraction(50, 7))
+    _assert_near(at_b[29], Fraction(50, 7))
+    _assert_near(at_a[29], Fraction(0))
+    _assert_near(at_b[28], Fraction(0))
+
+
+@pytest.mark.parametrize("value", [None, "NaN", "sNaN", "Infinity", "-1", "101"])
+def test_stoch_rsi_invalid_ready_values_rejected(value: str | None) -> None:
+    points = (RsiPoint(START, Decimal(value) if value is not None else None, RsiStatus.READY),)
+    with pytest.raises(ValueError, match="finite Decimal RSI"):
+        compute_raw_stoch_rsi(points, INTERVAL)
+
+
+def test_stoch_rsi_invalid_warmup_payload_rejected() -> None:
+    points = (RsiPoint(START, Decimal(25), RsiStatus.WARMUP),)
+    with pytest.raises(ValueError, match="empty warm-up"):
+        compute_raw_stoch_rsi(points, INTERVAL)
+
+
+@pytest.mark.parametrize("delta", [timedelta(0), -INTERVAL, timedelta(minutes=7)])
+def test_stoch_rsi_rejects_bad_time_step(delta: timedelta) -> None:
+    data = _ready_rsi(10) + _ready_rsi(50, start=START + delta)
+    with pytest.raises(ValueError, match="strictly increasing"):
+        compute_raw_stoch_rsi(data, INTERVAL)
+
+
+@pytest.mark.parametrize("interval", [timedelta(0), -INTERVAL])
+def test_stoch_rsi_rejects_nonpositive_interval(interval: timedelta) -> None:
+    with pytest.raises(ValueError, match="interval"):
+        compute_raw_stoch_rsi((), interval)
+
+
+@pytest.mark.parametrize("zone", [None, timezone(timedelta(hours=1))])
+def test_stoch_rsi_rejects_non_utc_timestamp(zone: timezone | None) -> None:
+    with pytest.raises(ValueError, match="UTC"):
+        compute_raw_stoch_rsi(_ready_rsi(20, start=START.replace(tzinfo=zone)), INTERVAL)
+
+
+def test_stoch_rsi_decimal_context_is_isolated() -> None:
+    points = _ready_rsi(0, 3, *((1,) * 12))
+    expected = compute_raw_stoch_rsi(points, INTERVAL)
+    _assert_near(expected[-1].value, Fraction(100, 3))
+    with localcontext() as outer:
+        outer.prec = 3
+        outer.rounding = ROUND_DOWN
+        outer.traps[Inexact] = True
+        outer.clear_flags()
+        before = outer.copy()
+        assert compute_raw_stoch_rsi(points, INTERVAL) == expected
         assert outer.prec == before.prec
         assert outer.rounding == before.rounding
         assert outer.traps == before.traps
