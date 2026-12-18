@@ -1,0 +1,64 @@
+name: Windows 2022 A1 comparison
+
+on:
+  push:
+    branches:
+      - diagnostics/windows-2022-a1-compare-01
+    paths:
+      - .github/workflows/windows-2022-a1-compare.yml
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    if: >-
+      github.run_attempt == 1 &&
+      github.event.head_commit.message == 'Add one-off Windows 2022 comparison for A1'
+    runs-on: windows-2022
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: 6774a4afb66ac0b03eb5ae8252c47789b1baa9e8
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12.10"
+          cache: pip
+          cache-dependency-path: |
+            pyproject.toml
+            constraints/runtime.txt
+            constraints/dev.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -c constraints/dev.txt -e ".[dev]"
+
+      - name: Check formatting
+        run: python -m ruff format --check .
+
+      - name: Lint
+        run: python -m ruff check .
+
+      - name: Type check
+        run: python -m mypy src tests
+
+      - name: Verify pinned main and record Tcl runtime
+        shell: pwsh
+        run: |
+          $head = git rev-parse HEAD
+          if ($LASTEXITCODE -ne 0 -or $head -cne "6774a4afb66ac0b03eb5ae8252c47789b1baa9e8") { throw "Unexpected checkout" }
+          Write-Output "Runner: $env:ImageOS $env:ImageVersion"
+          python -c "import sys, tkinter; assert sys.version_info[:3] == (3,12,10); print(sys.version); print('Tcl/Tk compile versions', tkinter.TclVersion, tkinter.TkVersion)"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -c "import hashlib,sys; from pathlib import Path; p=Path(sys.base_prefix)/'tcl'; files=[p/'tcl8.6'/'init.tcl',p/'tcl8.6'/'auto.tcl',p/'tcl8.6'/'tclIndex',p/'tk8.6'/'tk.tcl']; print(*[(f.name, hashlib.sha256(f.read_bytes()).hexdigest()) for f in files],sep=chr(10))"
+          exit $LASTEXITCODE
+
+      - name: Test (Windows)
+        run: python -m pytest
