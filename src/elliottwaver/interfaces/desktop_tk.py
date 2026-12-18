@@ -36,6 +36,15 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 
+# Display order is independent of CSV selection and provider order.
+_CHART_GRID_ORDER = (
+    MarketTimeframe.FOUR_HOURS,
+    MarketTimeframe.ONE_HOUR,
+    MarketTimeframe.FIFTEEN_MINUTES,
+    MarketTimeframe.FIVE_MINUTES,
+)
+
+
 class DesktopAnalysisView(Protocol):
     """UI contract consumed by the desktop analysis controller."""
 
@@ -390,7 +399,7 @@ class AnalysisDesktopTkApp:
             chart_panel.columnconfigure(axis, weight=1, uniform="charts")
             chart_panel.rowconfigure(axis, weight=1, uniform="charts")
         self._charts: dict[str, CandlestickChartView] = {}
-        for index, timeframe in enumerate(TIMEFRAMES):
+        for index, timeframe in enumerate(_CHART_GRID_ORDER):
             view = CandlestickChartView(chart_panel, timeframe=timeframe.value)
             row, column = divmod(index, 2)
             view.grid(row=row, column=column, sticky="nsew", padx=3, pady=4)

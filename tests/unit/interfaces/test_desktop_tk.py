@@ -1985,7 +1985,7 @@ def test_analysis_desktop_tk_app_methods_and_dialog_flow(
             )
         )
         assert len(pane_names) == 2
-        assert tuple(app._charts) == ("5m", "15m", "1h", "4h")
+        assert tuple(app._charts) == ("4h", "1h", "15m", "5m")
         for index, view in enumerate(app._charts.values()):
             assert view.master in {root.nametowidget(name) for name in pane_names}
             assert (view.grid_info()["row"], view.grid_info()["column"]) == divmod(index, 2)

@@ -12,11 +12,15 @@ from tkinter import font as tkfont
 from tkinter import ttk
 from typing import TYPE_CHECKING
 
+from elliottwaver.application.analysis import IndicatorValueStatus
+from elliottwaver.interfaces.indicator_presentation import build_indicator_render_model
+
 if TYPE_CHECKING:
     from collections.abc import Callable
     from datetime import datetime
     from typing import Literal
 
+    from elliottwaver.application.analysis import IndicatorSeriesBundle
     from elliottwaver.application.chart_contract import (
         ChartCandle,
         ChartCandlestickPattern,
@@ -47,6 +51,8 @@ _ZONE_VISUAL_MIN_GAP_PIXELS = 6.0
 _ZONE_STRONG_OVERLAP_RATIO = 0.6
 _DEFAULT_VISIBLE_PATTERN_MARKERS = 12
 _PATTERN_LABEL_MIN_X_GAP = 22.0
+_EMA_TIMEFRAMES = frozenset({"4h", "1h"})
+_EMA_COLORS = {20: "#fbbf24", 50: "#38bdf8"}
 
 
 @dataclass(frozen=True, slots=True)
@@ -150,6 +156,26 @@ class _InsufficientSpaceError(ValueError):
 
 
 @dataclass(frozen=True, slots=True)
+class EmaLinePrimitive:
+    """A segment of an engine EMA in shared candle coordinates."""
+
+    period: int
+    start_x: float
+    start_y: float
+    end_x: float
+    end_y: float
+
+
+@dataclass(frozen=True, slots=True)
+class _EmaSegment:
+    period: int
+    start_at: datetime
+    start_price: Decimal
+    end_at: datetime
+    end_price: Decimal
+
+
+@dataclass(frozen=True, slots=True)
 class ChartRenderModel:
     """Deterministic plan for rendering candles and axes."""
 
@@ -169,6 +195,7 @@ class ChartRenderModel:
     price_labels: tuple[AxisLabel, ...]
     min_price: Decimal
     max_price: Decimal
+    ema_lines: tuple[EmaLinePrimitive, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -514,19 +541,54 @@ class CandlestickChartView(ttk.Frame):
                 if self._contract is None
                 else self._contract.fibonacci_projections,
                 effective_as_of=None if timeframe_data is None else timeframe_data.effective_as_of,
+                indicator_series=(
+                    timeframe_data.indicator_series
+                    if timeframe_data is not None
+                    and self._slot in _EMA_TIMEFRAMES
+                    and timeframe_data.timeframe == self._slot
+                    else None
+                ),
             )
         except _InsufficientSpaceError:
             # Keep the viewport and retry on the next canvas Configure event.
             self._canvas.delete("all")
             return
 
+        self._draw_ema_legend(model.ema_lines, header)
         self._draw_axes(model.plot)
         self._draw_support_resistance_overlays(model.support_resistance_zones)
         self._draw_candles(model.primitives)
+        for line in model.ema_lines:
+            self._canvas.create_line(
+                line.start_x,
+                line.start_y,
+                line.end_x,
+                line.end_y,
+                fill=_EMA_COLORS[line.period],
+                width=2,
+                tags=("ema-overlay", f"ema-{line.period}"),
+            )
         self._draw_swing_overlays(model.swing_lines, model.pivot_markers, model.swing_markers)
         self._draw_wave_overlays(model.wave_lines)
         self._draw_fibonacci_overlays(model.fibonacci_lines)
         self._draw_labels(model)
+
+    def _draw_ema_legend(self, lines: tuple[EmaLinePrimitive, ...], header: int) -> None:
+        periods = {line.period for line in lines}
+        x = 8
+        for period, color in _EMA_COLORS.items():
+            if period not in periods:
+                continue
+            text = f"EMA {period}"
+            self._canvas.create_text(
+                x,
+                header + 2,
+                text=text,
+                fill=color,
+                anchor="nw",
+                tags=("ema-legend", f"ema-legend-{period}"),
+            )
+            x += self._metrics.measure(text) + 10
 
     def _draw_candles(self, primitives: tuple[CandlestickPrimitive, ...]) -> None:
         for candle_primitive in primitives:
@@ -772,6 +834,7 @@ def build_chart_render_model(
     max_visible_resistance_zones: int = _DEFAULT_VISIBLE_RESISTANCE_ZONES,
     show_support_resistance_labels: bool = _SHOW_ZONE_LABELS_DEFAULT,
     effective_as_of: datetime | None = None,
+    indicator_series: IndicatorSeriesBundle | None = None,
 ) -> ChartRenderModel:
     """Create a deterministic render model for the provided viewport."""
 
@@ -793,8 +856,12 @@ def build_chart_render_model(
 
     highs = tuple(candle.high_price for candle in visible)
     lows = tuple(candle.low_price for candle in visible)
-    max_price = max(highs)
-    min_price = min(lows)
+    ema_segments = _build_ema_segments(indicator_series, ordered, effective_viewport)
+    ema_prices = tuple(
+        price for segment in ema_segments for price in (segment.start_price, segment.end_price)
+    )
+    max_price = max((*highs, *ema_prices))
+    min_price = min((*lows, *ema_prices))
 
     if max_price == min_price:
         # Pad only the display scale. Keep the flat level centered and avoid
@@ -805,6 +872,7 @@ def build_chart_render_model(
             min_price -= pad
             max_price += pad
 
+    header += _ema_legend_height(ema_segments, width, metrics)
     plot_top = header + max(_MARGIN_TOP, metrics.height // 2 + 3)
     plot_bottom = height - max(_MARGIN_BOTTOM, metrics.height + 10)
     price_labels = _build_price_axis_labels(
@@ -903,7 +971,61 @@ def build_chart_render_model(
         price_labels=price_labels,
         min_price=min_price,
         max_price=max_price,
+        ema_lines=tuple(
+            EmaLinePrimitive(
+                segment.period,
+                timestamp_x[segment.start_at],
+                map_price(segment.start_price),
+                timestamp_x[segment.end_at],
+                map_price(segment.end_price),
+            )
+            for segment in ema_segments
+        ),
     )
+
+
+def _ema_legend_height(segments: tuple[_EmaSegment, ...], width: int, metrics: _TextMetrics) -> int:
+    if not segments:
+        return 0
+    periods = {segment.period for segment in segments}
+    legend_width = sum(metrics.measure(f"EMA {period}") + 10 for period in periods)
+    if legend_width > width - 8:
+        message = "canvas width is too small for the EMA legend"
+        raise _InsufficientSpaceError(message)
+    return metrics.height + 4
+
+
+def _build_ema_segments(
+    series: IndicatorSeriesBundle | None,
+    candles: tuple[ChartCandle, ...],
+    viewport: ChartViewport,
+) -> tuple[_EmaSegment, ...]:
+    if series is None:
+        return ()
+    try:
+        model = build_indicator_render_model(
+            series, viewport, candle_open_times=tuple(candle.opened_at for candle in candles)
+        )
+    except ValueError:
+        # Keep the existing candle view when the chart's time keys cannot be paired safely.
+        return ()
+
+    segments: list[_EmaSegment] = []
+    for left, right in pairwise(model.slots):
+        left_ema, right_ema = left.price_overlay, right.price_overlay
+        if left_ema is None or right_ema is None:
+            continue
+        for period, a, b in zip(_EMA_COLORS, left_ema, right_ema, strict=True):
+            if (
+                a.status is IndicatorValueStatus.READY
+                and b.status is IndicatorValueStatus.READY
+                and a.value is not None
+                and b.value is not None
+            ):
+                segments.append(
+                    _EmaSegment(period, left.opened_at, a.value, right.opened_at, b.value)
+                )
+    return tuple(segments)
 
 
 def _build_candle_primitives(
