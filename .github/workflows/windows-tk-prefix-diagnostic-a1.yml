@@ -1,0 +1,291 @@
+name: Windows Tk Prefix Diagnostic A1-01
+
+on:
+  push:
+    branches:
+      - diagnostics/windows-tk-a1-prefix-01
+    paths:
+      - .github/workflows/windows-tk-prefix-diagnostic-a1.yml
+
+permissions:
+  contents: read
+
+jobs:
+  diagnose:
+    if: >-
+      github.run_attempt == 1 &&
+      github.event.head_commit.message == 'Add one-off Windows Tk order diagnostic for A1'
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 12
+
+    env:
+      BASE_SHA: 6774a4afb66ac0b03eb5ae8252c47789b1baa9e8
+      PYTHONDONTWRITEBYTECODE: "1"
+      PYTHONUNBUFFERED: "1"
+      PYTHONUTF8: "1"
+
+    steps:
+      - name: Checkout exact unchanged main
+        uses: actions/checkout@v4
+        with:
+          ref: 6774a4afb66ac0b03eb5ae8252c47789b1baa9e8
+          persist-credentials: false
+
+      - name: Set up Python 3.12.10
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12.10"
+
+      - name: Verify baseline and install existing dependencies
+        shell: pwsh
+        env:
+          DIAGNOSTIC_MESSAGE: ${{ github.event.head_commit.message }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          if ($env:DIAGNOSTIC_MESSAGE -cne "Add one-off Windows Tk order diagnostic for A1") {
+            throw "Unexpected diagnostic commit message"
+          }
+          $head = git rev-parse HEAD
+          if ($LASTEXITCODE -ne 0 -or $head -cne $env:BASE_SHA) {
+            throw "Unexpected checkout SHA"
+          }
+          Write-Output "Verified baseline $head"
+          python -c "import sys; print(sys.version); assert sys.version_info[:3] == (3,12,10)"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m pip install --upgrade pip
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m pip install -c constraints/dev.txt -e ".[dev]"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Diagnose original pytest prefix through both Tk targets
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $env:COVERAGE_FILE = Join-Path $env:RUNNER_TEMP ".coverage-tk-prefix"
+          $script = Join-Path $env:RUNNER_TEMP "tk_prefix_a1.py"
+
+          @'
+          import hashlib
+          import os
+          from pathlib import Path
+          import subprocess
+          import sys
+          from collections import Counter
+
+          sys.path.insert(0, os.getcwd())
+          import pytest
+
+          TARGETS = (
+              "tests/unit/interfaces/test_chart_tk.py::"
+              "test_native_ema_repaints_on_navigation_and_does_not_leak_to_lower_slots",
+              "tests/unit/interfaces/test_desktop_tk.py::"
+              "test_native_folder_preview_and_explicit_start",
+          )
+
+          TCL = Path(sys.base_prefix) / "tcl"
+          FILES = (
+              TCL / "tcl8.6" / "init.tcl",
+              TCL / "tk8.6" / "tk.tcl",
+          )
+
+          FRESH_TK = """
+          import tkinter as tk
+          root = tk.Tk()
+          try:
+              root.withdraw()
+              root.update_idletasks()
+              print("FRESH_TK_OK", root.tk.call("info", "patchlevel"))
+          finally:
+              root.destroy()
+          """
+
+          def read_files(label):
+              errors = 0
+              for path in FILES:
+                  try:
+                      data = path.read_bytes()
+                      digest = hashlib.sha256(data).hexdigest()
+                      print(label, path.name, "bytes", len(data), "sha256", digest,
+                            flush=True)
+                  except OSError as exc:
+                      errors += 1
+                      print(label, path.name, "READ_ERROR",
+                            type(exc).__name__, "errno", exc.errno,
+                            "winerror", getattr(exc, "winerror", None),
+                            flush=True)
+              print(label, "read_failures", errors, "/", len(FILES), flush=True)
+              return errors
+
+          def fresh_tk():
+              try:
+                  result = subprocess.run(
+                      [sys.executable, "-I", "-B", "-c", FRESH_TK],
+                      timeout=20,
+                      capture_output=True,
+                      text=True,
+                      errors="replace",
+                  )
+                  if result.returncode == 0:
+                      print(result.stdout.strip(), flush=True)
+                  else:
+                      print("FRESH_TK_FAILURE",
+                            "TclError" if "TclError" in result.stderr else "OTHER",
+                            flush=True)
+                  return result.returncode
+              except subprocess.TimeoutExpired:
+                  print("FRESH_TK_TIMEOUT", flush=True)
+                  return 124
+              except OSError as exc:
+                  print("FRESH_TK_START_ERROR", type(exc).__name__,
+                        "errno", exc.errno, flush=True)
+                  return 125
+
+          class PrefixProbe:
+              def __init__(self):
+                  self.original_count = 0
+                  self.expected = []
+                  self.reached = Counter()
+                  self.calls = Counter()
+                  self.outcomes = {}
+                  self.failures = 0
+                  self.tk_failures = 0
+                  self.probe_errors = 0
+                  self.started = []
+                  self.order_ok = False
+
+              @pytest.hookimpl(trylast=True)
+              def pytest_collection_modifyitems(self, session, config, items):
+                  ids = [item.nodeid for item in items]
+                  self.original_count = len(ids)
+                  if self.original_count != 808:
+                      raise pytest.UsageError(f"Expected 808 original tests, found {self.original_count}")
+                  positions = []
+                  for target in TARGETS:
+                      count = ids.count(target)
+                      if count != 1:
+                          raise pytest.UsageError(
+                              f"Expected exactly one {target}, found {count}"
+                          )
+                      positions.append(ids.index(target))
+                  stop = max(positions) + 1
+                  self.expected = ids[:stop]
+                  removed = items[stop:]
+                  del items[stop:]
+                  if removed:
+                      config.hook.pytest_deselected(items=removed)
+                  print("\nCOLLECTED_TOTAL", self.original_count,
+                        "PREFIX_COUNT", stop,
+                        "DESELECTED", len(removed), flush=True)
+                  for target, position in zip(TARGETS, positions, strict=True):
+                      print("TARGET_POSITION", position + 1, target, flush=True)
+
+              def pytest_collection_finish(self, session):
+                  actual = [item.nodeid for item in session.items]
+                  if not self.expected or actual != self.expected:
+                      raise pytest.UsageError("Final collection differs from prefix")
+                  self.order_ok = True
+
+              def pytest_runtest_logstart(self, nodeid, location):
+                  self.started.append(nodeid)
+                  if nodeid in TARGETS:
+                      self.reached[nodeid] += 1
+                      print("\nTARGET_REACHED", nodeid, flush=True)
+
+              def pytest_runtest_logreport(self, report):
+                  if report.nodeid in TARGETS:
+                      if report.when == "call":
+                          self.calls[report.nodeid] += 1
+                      self.outcomes[(report.nodeid, report.when)] = report.outcome
+
+                  if not report.failed:
+                      return
+
+                  self.failures += 1
+                  if report.when != "setup":
+                      return
+
+                  detail = report.longreprtext
+                  if not (
+                      "TclError" in detail
+                      or "_tkinter.create" in detail
+                      or "native_root_fixture" in detail
+                      or "tk.Tk()" in detail
+                  ):
+                      return
+
+                  self.tk_failures += 1
+                  print("\nTK_SETUP_FAILURE", report.nodeid,
+                        "pid", os.getpid(), flush=True)
+                  self.probe_errors += read_files("IMMEDIATE")
+                  rc = fresh_tk()
+                  print("FRESH_TK_EXIT", rc, flush=True)
+                  self.probe_errors += int(rc != 0)
+
+              def pytest_terminal_summary(self, terminalreporter):
+                  terminalreporter.write_sep("=", "TK PREFIX DIAGNOSTIC")
+                  terminalreporter.write_line(
+                      f"Collected={self.original_count} "
+                      f"prefix={len(self.expected)} started={len(self.started)}"
+                  )
+                  terminalreporter.write_line(
+                      f"Failed reports={self.failures} "
+                      f"Tk setup failures={self.tk_failures} "
+                      f"probe errors={self.probe_errors}"
+                  )
+                  for target in TARGETS:
+                      states = [
+                          self.outcomes.get((target, phase), "NOT_RUN")
+                          for phase in ("setup", "call", "teardown")
+                      ]
+                      terminalreporter.write_line(
+                          f"{target} reached={self.reached[target]} "
+                          f"calls={self.calls[target]} "
+                          f"setup/call/teardown={states}"
+                      )
+
+          print("BASE_SHA", os.environ["BASE_SHA"])
+          print("IMAGE", os.getenv("ImageOS"), os.getenv("ImageVersion"))
+          print("PYTHON", sys.version.split()[0], "PYTEST", pytest.__version__)
+          print("TCL_LIBRARY_SET", "TCL_LIBRARY" in os.environ)
+          print("TK_LIBRARY_SET", "TK_LIBRARY" in os.environ)
+          print("DIAGNOSTIC_ONLY: partial coverage is not a quality gate")
+
+          initial_errors = read_files("INITIAL")
+          probe = PrefixProbe()
+
+          rc = int(pytest.main([], plugins=[probe]))
+
+          final_errors = read_files("FINAL")
+          exact_order = probe.order_ok and probe.started == probe.expected
+          targets_ok = all(
+              probe.reached[target] == 1
+              and probe.calls[target] == 1
+              and all(
+                  probe.outcomes.get((target, phase)) == "passed"
+                  for phase in ("setup", "call", "teardown")
+              )
+              for target in TARGETS
+          )
+
+          print("PYTEST_EXIT", rc)
+          print("EXACT_PREFIX_ORDER", exact_order)
+          print("BOTH_TARGETS_PASSED", targets_ok)
+          print("TK_SETUP_FAILURES", probe.tk_failures)
+          print("DIAGNOSTIC_READ_OR_PROBE_ERRORS",
+                initial_errors + final_errors + probe.probe_errors)
+
+          failed = (
+              rc != 0
+              or not exact_order
+              or not targets_ok
+              or probe.failures != 0
+              or initial_errors != 0
+              or final_errors != 0
+              or probe.probe_errors != 0
+          )
+          print("DIAGNOSTIC_ONLY", "FAIL" if failed else "PASS")
+          sys.exit(rc if rc else int(failed))
+          '@ | Set-Content -LiteralPath $script -Encoding utf8
+
+          python -B $script
+          exit $LASTEXITCODE
